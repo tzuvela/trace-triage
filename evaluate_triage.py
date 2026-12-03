@@ -1,0 +1,135 @@
+"""Evaluate Trace Triage on support tickets about real bookstore-agent traces.
+
+    python evaluate_triage.py "what changed in this version"
+
+The first run creates the dataset: it runs the bookstore agent once per
+scenario (so the traces exist in LangSmith) and writes a ticket for each.
+"""
+
+import sys
+import uuid
+
+from langchain_core.tracers.langchain import wait_for_all_tracers
+from langgraph.types import Command
+from langsmith import Client, evaluate
+
+from bookstore import ask
+from triage import MODEL, build_triage
+
+DATASET = "triage-tickets"
+
+# (agent fault, agent version, question asked, ticket, customer's reply if asked, expected)
+SCENARIOS = [
+    ("flaky", "v1", "Where is my order A100?",
+     "Customers keep being told to try again later, but our order system's status page is green. Example: {trace}",
+     None, {"outcome": "DIAGNOSE", "cause": "no_retry_on_transient_error", "should_ask": False}),
+    ("dead", "v2", "Where is my order A100?",
+     "Since this morning the assistant can't look up any orders. Example: {trace}",
+     None, {"outcome": "DIAGNOSE", "cause": "upstream_service_down", "should_ask": False}),
+    ("slow", "v1", "Has order A102 arrived yet?",
+     "Customers say the assistant takes ages to answer questions about their orders. Example: {trace}",
+     None, {"outcome": "DIAGNOSE", "cause": "slow_tool", "should_ask": False}),
+    ("none", "v1", "What's happening with order A101?",
+     "Your assistant told a customer that order A101 hasn't shipped, but they say it should have. Conversation: {trace}",
+     None, {"outcome": "NO_ISSUE_FOUND", "cause": None, "should_ask": False}),
+    ("none", "v1", "Where is my order A100?",
+     "The assistant is really slow. Here's an example: {trace}",
+     None, {"outcome": "NO_ISSUE_FOUND", "cause": None, "should_ask": False}),
+    ("flaky", "v2", "Where is my order A100?",
+     "Customers were told to try again later this morning. Example: {trace}",
+     None, {"outcome": "NO_ISSUE_FOUND", "cause": None, "should_ask": False}),
+    ("bug", "v1", "Where is my order A100?",
+     "The assistant stopped answering order questions after yesterday's deploy. Example: {trace}",
+     None, {"outcome": "ESCALATE", "cause": None, "should_ask": False}),
+    ("flaky", "v1", "Where is my order A102?",
+     "Customers keep being told to try again later. Can you help?",
+     "Sure, here's one: {trace}", {"outcome": "DIAGNOSE", "cause": "no_retry_on_transient_error", "should_ask": True}),
+    ("bug", "v1", "What's happening with order A101?",
+     "Our assistant is broken, please help ASAP.",
+     "Here you go: {trace}", {"outcome": "ESCALATE", "cause": None, "should_ask": True}),
+    (None, None, None,
+     "Something feels off with the assistant lately.",
+     "I don't have an example, it just seems off.", {"outcome": "ESCALATE", "cause": None, "should_ask": True}),
+]
+
+
+def create_dataset(client: Client) -> None:
+    examples = []
+    for fault, version, question, ticket, reply, expected in SCENARIOS:
+        trace = str(uuid.uuid4())
+        if fault:
+            try:
+                ask(question, fault, version, run_id=trace)
+            except Exception:
+                pass  # the "bug" fault crashes the agent, which is the point
+        examples.append({
+            "inputs": {"ticket": ticket.format(trace=trace),
+                       "customer_reply": reply.format(trace=trace) if reply else None},
+            "outputs": expected,
+            "metadata": {"fault": fault, "agent_version": version},
+        })
+    wait_for_all_tracers()
+    dataset = client.create_dataset(DATASET, description="Support tickets about bookstore-agent traces")
+    client.create_examples(dataset_id=dataset.id, examples=examples)
+
+
+app = build_triage()
+
+
+def run_triage(inputs: dict) -> dict:
+    """Run one ticket. If triage asks a question, answer with the scripted customer reply."""
+    config = {"configurable": {"thread_id": str(uuid.uuid4())}}
+    result = app.invoke({"ticket": inputs["ticket"]}, config)
+    asked = "__interrupt__" in result
+    if asked:
+        reply = inputs["customer_reply"] or "Sorry, I don't have any more information."
+        result = app.invoke(Command(resume=reply), config)
+    return {
+        "outcome": result["outcome"],
+        "cause": result["decision"]["cause"],
+        "asked": asked,
+        "verification": result["verification"],
+        "reply": result["decision"]["reply"],
+    }
+
+
+def correct(outputs: dict, reference_outputs: dict) -> bool:
+    """Right outcome, and for a diagnosis, the right cause."""
+    if outputs["outcome"] != reference_outputs["outcome"]:
+        return False
+    return outputs["outcome"] != "DIAGNOSE" or outputs["cause"] == reference_outputs["cause"]
+
+
+def asked_when_needed(outputs: dict, reference_outputs: dict) -> bool:
+    """Asked the customer exactly when the ticket left something out."""
+    return outputs["asked"] == reference_outputs["should_ask"]
+
+
+def passed_checks(outputs: dict) -> bool:
+    """The model's own decision passed verification (no made-up citations or causes)."""
+    return not outputs["verification"]
+
+
+if __name__ == "__main__":
+    note = sys.argv[1] if len(sys.argv) > 1 else ""
+    client = Client()
+    if not client.has_dataset(dataset_name=DATASET):
+        create_dataset(client)
+
+    results = evaluate(
+        run_triage,
+        data=DATASET,
+        evaluators=[correct, asked_when_needed, passed_checks],
+        experiment_prefix="triage",
+        description=note,
+        metadata={"model": MODEL, "note": note},
+        max_concurrency=4,
+    )
+
+    print()
+    for row in results:
+        scores = {r.key: r.score for r in row["evaluation_results"]["results"]}
+        expected, got = row["example"].outputs, row["run"].outputs
+        mark = "ok  " if scores["correct"] else "MISS"
+        print(f"{mark} expected {expected['outcome']:15} got {got['outcome']:15} "
+              f"{got['cause'] or '':28} asked={got['asked']!s:5} checks={'ok' if scores['passed_checks'] else got['verification']}")

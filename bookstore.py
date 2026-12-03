@@ -42,7 +42,7 @@ class ServiceUnavailable(Exception):
 
 
 class OrderService:
-    """A fake order API. `fault` makes it slow, flaky or dead."""
+    """A fake order API. `fault` makes it slow, flaky, dead or buggy."""
 
     def __init__(self, fault: str = "none"):
         self.fault = fault
@@ -54,6 +54,8 @@ class OrderService:
             time.sleep(SLOW_SECONDS)
         if self.fault == "dead" or (self.fault == "flaky" and self.calls <= 2):
             raise ServiceUnavailable("503 Service Unavailable: order service timed out")
+        if self.fault == "bug":
+            return ORDERS[order_id.upper()]["status"]  # a coding mistake: values are strings
         return ORDERS.get(order_id.upper(), f"No order with ID {order_id}.")
 
 
@@ -128,11 +130,14 @@ def build_agent(fault: str = "none", version: str = "v1"):
     return graph.compile()
 
 
-def ask(question: str, fault: str = "none", version: str = "v1") -> dict:
-    """Run the agent once and return its answer and how many model turns it took."""
+def ask(question: str, fault: str = "none", version: str = "v1", run_id=None) -> dict:
+    """Run the agent once and return its answer and how many model turns it took.
+
+    `run_id` sets the ID of the trace in LangSmith, so a support ticket can point at it.
+    """
     final = build_agent(fault, version).invoke(
         {"messages": [("user", question)]},
-        config={"run_name": "bookstore-agent", "recursion_limit": 16},
+        config={"run_name": "bookstore-agent", "recursion_limit": 16, "run_id": run_id},
     )
     messages = final["messages"]
     return {

@@ -1,0 +1,229 @@
+"""Trace Triage: turn a vague support ticket into one of four outcomes.
+
+    START -> find_trace --(trace ID found)--> collect_evidence -> decide --> verify -> END
+                 |                                                  |
+                 `--(no ID yet)--> ask_customer <--(outcome ASK)----'
+                                        `--> find_trace
+
+Python measures (collect_evidence, verify). The model interprets (decide).
+LangGraph orchestrates, and pauses for the customer with interrupt().
+"""
+
+import asyncio
+import os
+import re
+from collections import Counter
+from typing import Literal, Optional, TypedDict
+
+from dotenv import load_dotenv
+from langchain.chat_models import init_chat_model
+from langgraph.checkpoint.memory import InMemorySaver
+from langgraph.graph import END, START, StateGraph
+from langgraph.types import interrupt
+from langsmith import Client
+from pydantic import BaseModel, Field
+
+import playbook
+
+load_dotenv()
+
+PATIENT_PROJECT = "bookstore-agent"  # the LangSmith project the customer's agent traces to
+MODEL = os.getenv("TRIAGE_MODEL", "openai:gpt-4.1-mini")
+TRACE_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+FIRST_QUESTION = "Could you send the ID or link of one conversation where this happened?"
+
+RULES = f"""You are a support engineer triaging a ticket about a customer's LangGraph agent.
+You are given the ticket and numbered evidence measured from one of its traces.
+
+Choose one outcome:
+- DIAGNOSE: a cause from the playbook explains the problem. Name it and cite the evidence IDs that show it.
+- NO_ISSUE_FOUND: the trace does not show the problem the customer reports. Cite the evidence that shows it worked.
+- ASK: you need one specific fact from the customer to decide. Write that one question.
+- ESCALATE: the trace shows a problem that no playbook cause explains, or there is no trace to check.
+  Write a handover packet for engineering: facts (with evidence IDs), hypotheses, what was checked, what is still needed.
+
+Only use causes from this playbook:
+{playbook.as_text()}
+
+Cite only evidence IDs from the list. Do not state facts that are not in the evidence."""
+
+
+class Decision(BaseModel):
+    outcome: Literal["DIAGNOSE", "NO_ISSUE_FOUND", "ASK", "ESCALATE"]
+    cause: Optional[str] = Field(description="Playbook cause name, only for DIAGNOSE")
+    evidence: list[str] = Field(description="IDs of the evidence items you rely on, e.g. ['E2', 'E3']")
+    question: Optional[str] = Field(description="The one question to ask, only for ASK")
+    reply: str = Field(description="The reply to the customer, or the handover packet for ESCALATE")
+
+
+class Triage(TypedDict, total=False):
+    ticket: str
+    trace_id: Optional[str]
+    evidence: list[dict]
+    decision: dict
+    questions_asked: int
+    outcome: str
+    verification: list[str]
+
+
+# --- Evidence: plain Python over the trace ----------------------------------
+
+async def fetch_runs(trace_id: str) -> list:
+    """All runs in one trace. Waits for the trace to finish arriving in LangSmith."""
+    client = Client()
+    project = await client.aread_project(project_name=PATIENT_PROJECT)
+    for _ in range(10):
+        response = await client.traces.list_runs(
+            trace_id,
+            project_id=str(project.id),
+            selects=["ID", "NAME", "RUN_TYPE", "STATUS", "START_TIME", "LATENCY_SECONDS",
+                     "ERROR_PREVIEW", "INPUTS_PREVIEW", "OUTPUTS_PREVIEW", "PARENT_RUN_IDS"],
+        )
+        runs = sorted(response.items, key=lambda run: run.start_time)
+        if any(not run.parent_run_ids and run.status in ("success", "error") for run in runs):
+            return runs
+        await asyncio.sleep(3)
+    return runs
+
+
+def build_evidence(runs: list) -> list[dict]:
+    """Turn runs into numbered facts, each pointing at the run it came from."""
+    evidence = []
+
+    def add(kind, run, text):
+        evidence.append({"id": f"E{len(evidence) + 1}", "kind": kind, "run_id": str(run.id), "text": text})
+
+    def first_line(text):
+        return (text or "").split("Traceback")[0].strip()
+
+    root = next((run for run in runs if not run.parent_run_ids), None)
+    if root is None:
+        return evidence
+    tools = [run for run in runs if run.run_type == "tool"]
+    model_calls = sum(run.run_type == "llm" for run in runs)
+    add("run_summary", root, f"The run took {root.latency_seconds:.1f}s and ended with status '{root.status}' "
+        f"after {model_calls} model calls and {len(tools)} tool calls.")
+    if root.status == "error":
+        add("run_crashed", root, f"The run crashed: {first_line(root.error_preview)}")
+
+    for run in tools:
+        call = f"{run.name}({run.inputs_preview})"
+        if run.status == "error":
+            add("tool_error", run, f"{call} failed: {first_line(run.error_preview)}")
+        else:
+            add("tool_result", run, f"{call} returned: {run.outputs_preview}")
+        if run.latency_seconds > playbook.SLOW_TOOL_SECONDS:
+            add("tool_slow", run, f"{call} took {run.latency_seconds:.1f}s of the run's {root.latency_seconds:.1f}s.")
+
+    tries = Counter((run.name, run.inputs_preview) for run in tools)
+    failures = Counter((run.name, run.inputs_preview) for run in tools if run.status == "error")
+    for (name, args), count in tries.items():
+        first = next(run for run in tools if (run.name, run.inputs_preview) == (name, args))
+        add("tool_attempts", first, f"{name}({args}) was tried {count} time(s): "
+            f"{failures[(name, args)]} failed, {count - failures[(name, args)]} succeeded.")
+
+    if root.outputs_preview:
+        add("final_answer", root, f"The agent's final answer: {root.outputs_preview}")
+    return evidence
+
+
+# --- Graph nodes -------------------------------------------------------------
+
+def find_trace(state: Triage) -> dict:
+    match = TRACE_ID.search(state["ticket"])
+    return {"trace_id": match.group(0) if match else None}
+
+
+def collect_evidence(state: Triage) -> dict:
+    runs = asyncio.run(fetch_runs(state["trace_id"]))
+    return {"evidence": build_evidence(runs)}
+
+
+def decide(state: Triage) -> dict:
+    evidence = state.get("evidence") or []
+    listing = "\n".join(f"{e['id']} [{e['kind']}] {e['text']}" for e in evidence) or "(no trace available)"
+    llm = init_chat_model(MODEL).with_structured_output(Decision)
+    decision = llm.invoke([
+        ("system", RULES),
+        ("user", f"Ticket:\n{state['ticket']}\n\nEvidence:\n{listing}"),
+    ])
+    return {"decision": decision.model_dump()}
+
+
+def ask_customer(state: Triage) -> dict:
+    # interrupt() pauses here. On resume this node runs again from the top,
+    # so it must do nothing before the interrupt that can't safely repeat.
+    question = (state.get("decision") or {}).get("question") or FIRST_QUESTION
+    reply = interrupt(question)
+    ticket = f"{state['ticket']}\n\nWe asked: {question}\nCustomer replied: {reply}"
+    return {"ticket": ticket, "questions_asked": state.get("questions_asked", 0) + 1, "evidence": []}
+
+
+def verify(state: Triage) -> dict:
+    """Deterministic checks. A decision that fails them is escalated, not sent."""
+    decision = state["decision"]
+    by_id = {e["id"]: e for e in state.get("evidence") or []}
+    problems = [f"{i} is not in the evidence" for i in decision["evidence"] if i not in by_id]
+    if decision["outcome"] == "DIAGNOSE":
+        cause = playbook.PLAYBOOK.get(decision["cause"] or "")
+        if cause is None:
+            problems.append(f"'{decision['cause']}' is not a playbook cause")
+        elif not any(by_id[i]["kind"] in cause["evidence"] for i in decision["evidence"] if i in by_id):
+            problems.append(f"no cited evidence of kind {cause['evidence']}")
+    if decision["outcome"] == "ASK":
+        problems.append("still missing information after one question")
+    return {"outcome": "ESCALATE" if problems else decision["outcome"], "verification": problems}
+
+
+# --- Edges -------------------------------------------------------------------
+
+def after_find_trace(state: Triage) -> str:
+    if state["trace_id"]:
+        return "collect_evidence"
+    return "decide" if state.get("questions_asked") else "ask_customer"
+
+
+def after_decide(state: Triage) -> str:
+    asked = state.get("questions_asked", 0)
+    return "ask_customer" if state["decision"]["outcome"] == "ASK" and not asked else "verify"
+
+
+def build_triage():
+    graph = StateGraph(Triage)
+    for node in (find_trace, collect_evidence, decide, ask_customer, verify):
+        graph.add_node(node.__name__, node)
+    graph.add_edge(START, "find_trace")
+    graph.add_conditional_edges("find_trace", after_find_trace, ["collect_evidence", "ask_customer", "decide"])
+    graph.add_edge("collect_evidence", "decide")
+    graph.add_conditional_edges("decide", after_decide, ["ask_customer", "verify"])
+    graph.add_edge("ask_customer", "find_trace")
+    graph.add_edge("verify", END)
+    # The checkpointer saves state at each step, which is what lets interrupt() pause and resume.
+    return graph.compile(checkpointer=InMemorySaver())
+
+
+def show(result: dict) -> None:
+    decision = result["decision"]
+    print(f"\nOutcome: {result['outcome']}" + (f" ({decision['cause']})" if decision.get("cause") else ""))
+    print(f"Cited: {', '.join(decision['evidence']) or 'nothing'}")
+    for problem in result["verification"]:
+        print(f"Failed check: {problem}")
+    print(f"\n{decision['reply']}")
+
+
+if __name__ == "__main__":
+    import sys
+    import uuid
+
+    from langgraph.types import Command
+    from langsmith import tracing_context
+
+    ticket = sys.argv[1] if len(sys.argv) > 1 else input("Ticket: ")
+    config = {"configurable": {"thread_id": str(uuid.uuid4())}, "run_name": "trace-triage"}
+    app = build_triage()
+    with tracing_context(project_name="trace-triage"):
+        result = app.invoke({"ticket": ticket}, config)
+        while "__interrupt__" in result:
+            reply = input(f"\nTriage asks: {result['__interrupt__'][0].value}\nYour reply: ")
+            result = app.invoke(Command(resume=reply), config)
+    show(result)

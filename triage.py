@@ -200,7 +200,12 @@ def after_decide(state: Triage) -> str:
     return "ask_customer" if state["decision"]["outcome"] == "ASK" and not asked else "verify"
 
 
-def build_triage():
+def build_triage(checkpointer=True):
+    """Compile the triage graph.
+
+    Scripts need their own checkpointer so interrupt() can pause and resume.
+    Under `langgraph dev` (Studio), pass False: the server brings its own.
+    """
     graph = StateGraph(Triage)
     for node in (find_trace, collect_evidence, decide, ask_customer, verify):
         graph.add_node(node.__name__, node)
@@ -211,7 +216,7 @@ def build_triage():
     graph.add_edge("ask_customer", "find_trace")
     graph.add_edge("verify", END)
     # The checkpointer saves state at each step, which is what lets interrupt() pause and resume.
-    return graph.compile(checkpointer=InMemorySaver())
+    return graph.compile(checkpointer=InMemorySaver() if checkpointer else None)
 
 
 def show(result: dict) -> None:

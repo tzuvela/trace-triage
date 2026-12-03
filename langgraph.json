@@ -1,0 +1,9 @@
+{
+  "dependencies": ["."],
+  "graphs": {
+    "bookstore_v1": "./studio.py:bookstore_v1",
+    "bookstore_v2": "./studio.py:bookstore_v2",
+    "triage": "./studio.py:triage"
+  },
+  "env": ".env"
+}

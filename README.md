@@ -49,4 +49,6 @@ cp .env.example .env   # add your keys
 .venv/bin/python evaluate_triage.py "what changed"
 ```
 
+**Start with `HANDBOOK.md`**: how everything works, how to run it, and how to operate it in LangSmith Studio (`langgraph dev`).
+
 `FRICTION_LOG.md` collects what was confusing along the way. 

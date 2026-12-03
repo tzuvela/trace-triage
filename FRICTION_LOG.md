@@ -35,3 +35,13 @@ Written as I go. Each entry: what I was doing, what happened, what I expected, a
 **Workaround:** poll until the root run is present with status `success` or `error`.
 
 **Suggestion:** a completeness flag on the response, or a documented "wait for trace" helper. Anyone building evaluations or support tooling on fresh traces will hit this.
+
+## 4. The graph drawing shows the error handler as a disconnected node
+
+**Doing:** drawing the v2 agent with `get_graph().draw_mermaid()`. Studio draws from the same information.
+
+**What happened:** the handler appears as a separate node, `__error_handler__run_tools`, with no edges in or out. Its real route (`Command(goto="call_model")`) isn't drawn.
+
+**Expected:** an edge from `run_tools` to the handler, and from the handler to wherever it can go.
+
+**Suggestion:** draw an implicit edge from the node to its handler, and let `add_node` accept `destinations` for the handler, as it already does for nodes.

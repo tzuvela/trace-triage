@@ -109,7 +109,9 @@ def build_evidence(runs: list) -> list[dict]:
     for run in tools:
         call = f"{run.name}({run.inputs_preview})"
         if run.status == "error":
-            add("tool_error", run, f"{call} failed: {first_line(run.error_preview)}")
+            error = first_line(run.error_preview)
+            temporary = any(sign in error for sign in ("503", "429", "Timeout", "timed out"))
+            add("tool_error_transient" if temporary else "tool_error", run, f"{call} failed: {error}")
         else:
             add("tool_result", run, f"{call} returned: {run.outputs_preview}")
         if run.latency_seconds > playbook.SLOW_TOOL_SECONDS:
@@ -118,9 +120,17 @@ def build_evidence(runs: list) -> list[dict]:
     tries = Counter((run.name, run.inputs_preview) for run in tools)
     failures = Counter((run.name, run.inputs_preview) for run in tools if run.status == "error")
     for (name, args), count in tries.items():
+        failed = failures[(name, args)]
+        if failed == 0:
+            kind = "tool_attempts"
+        elif failed == count == 1:
+            kind = "failed_once"
+        elif failed == count:
+            kind = "failed_every_attempt"
+        else:
+            kind = "recovered_after_retry"
         first = next(run for run in tools if (run.name, run.inputs_preview) == (name, args))
-        add("tool_attempts", first, f"{name}({args}) was tried {count} time(s): "
-            f"{failures[(name, args)]} failed, {count - failures[(name, args)]} succeeded.")
+        add(kind, first, f"{name}({args}) was tried {count} time(s): {failed} failed, {count - failed} succeeded.")
 
     if root.outputs_preview:
         add("final_answer", root, f"The agent's final answer: {root.outputs_preview}")
@@ -168,11 +178,13 @@ def verify(state: Triage) -> dict:
         cause = playbook.PLAYBOOK.get(decision["cause"] or "")
         if cause is None:
             problems.append(f"'{decision['cause']}' is not a playbook cause")
-        elif not any(by_id[i]["kind"] in cause["evidence"] for i in decision["evidence"] if i in by_id):
-            problems.append(f"no cited evidence of kind {cause['evidence']}")
-    if decision["outcome"] == "ASK":
-        problems.append("still missing information after one question")
-    return {"outcome": "ESCALATE" if problems else decision["outcome"], "verification": problems}
+        else:
+            cited = {by_id[i]["kind"] for i in decision["evidence"] if i in by_id}
+            missing = set(cause["evidence"]) - cited
+            if missing:
+                problems.append(f"'{decision['cause']}' needs cited evidence of kind {sorted(missing)}")
+    escalate = problems or decision["outcome"] == "ASK"
+    return {"outcome": "ESCALATE" if escalate else decision["outcome"], "verification": problems}
 
 
 # --- Edges -------------------------------------------------------------------

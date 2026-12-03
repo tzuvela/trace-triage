@@ -23,3 +23,15 @@ Written as I go. Each entry: what I was doing, what happened, what I expected, a
 **Why it matters:** every script that reads traces needs rewriting as async. `asyncio.run()` fails where an event loop is already running (notebooks, the Studio dev server).
 
 **Suggestion:** a sync wrapper on `Client` would remove most of the migration pain.
+
+## 3. A freshly finished trace comes back incomplete, with no sign that it is
+
+**Doing:** reading a trace straight after the agent finished, with `client.traces.list_runs()`.
+
+**What happened:** the first call returned 3 of the trace's 6 runs. The root run, the one that says the run crashed, was missing. Nothing in the response said the trace was still arriving.
+
+**Expected:** either the full trace, or a flag such as `complete: false`.
+
+**Workaround:** poll until the root run is present with status `success` or `error`.
+
+**Suggestion:** a completeness flag on the response, or a documented "wait for trace" helper. Anyone building evaluations or support tooling on fresh traces will hit this.

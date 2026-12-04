@@ -18,7 +18,7 @@ Written as I go. Each entry: what I was doing, what happened, what I expected, a
 
 **Doing:** checking how to read runs for the triage stage.
 
-**What happened:** `list_runs()` warns that it is deprecated and will be removed after 31 January 2027. Its replacement, `client.runs.query()`, must be awaited even on the normal `Client`, and returns only the fields named in `selects=[...]`.
+**What happened:** `list_runs()` warns that it is deprecated and will be removed after 31 January 2027, and points to `client.runs.query()`. That method, and `client.traces.list_runs()` which this project uses to read one trace, must be awaited even on the normal `Client`, and return only the fields named in `selects=[...]`.
 
 **Why it matters:** every script that reads traces needs rewriting as async. `asyncio.run()` fails where an event loop is already running (notebooks, the Studio dev server).
 

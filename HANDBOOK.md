@@ -185,7 +185,9 @@ class Triage(TypedDict, total=False):
     decision: dict           # the model's structured answer
     questions_asked: int     # 0 or 1
     outcome: str             # the final outcome, after verify
+    cause: Optional[str]     # set only when verify accepted a diagnosis
     verification: list[str]  # why verify rejected the decision, if it did
+    report: str              # what goes out: the model's reply, or a packet written in Python
 ```
 
 No field has a reducer, so each node's return value replaces that field.
@@ -194,7 +196,7 @@ No field has a reducer, so each node's return value replaces that field.
 
 **`find_trace`** looks for a trace ID in the ticket with a regular expression. There's no model call here: don't use an LLM for what a regex does.
 
-**`collect_evidence`** reads the trace from LangSmith and turns it into numbered facts. It uses `client.traces.list_runs()`, the new query API, which is async, hence the `asyncio.run`. It waits until the trace's root run has finished arriving, because a fresh trace can come back incomplete (friction log, entry 3). `build_evidence` then produces facts like these:
+**`collect_evidence`** reads the trace from LangSmith and turns it into numbered facts. It uses `client.traces.list_runs()`, the new query API, which is async, hence the `asyncio.run`. A fresh trace can come back incomplete (friction log, entry 3), and nothing in the response says so. So it reads until the root run is present, every run has finished, and two reads in a row return the same runs. That makes a complete trace very likely, not certain: trace reads are *eventually consistent*. `build_evidence` then produces facts like these:
 
 | Kind | Example |
 |---|---|
@@ -209,7 +211,7 @@ No field has a reducer, so each node's return value replaces that field.
 | `recovered_after_retry` | Tried 3 times: 2 failed, 1 succeeded. |
 | `final_answer` | The agent's final answer: ... |
 
-Each fact keeps the ID of the run it came from, so every claim can be clicked through to LangSmith.
+Each fact keeps the ID of the run it came from, so every claim can be clicked through to LangSmith. Facts about a tool also carry `call`, the tool name and arguments (for example `lookup_order(A100)`), so `verify` can tell which facts belong to the same call.
 
 **`decide`** is the only model call. It gets the rules, the playbook, the ticket and the evidence list, and must return a `Decision` (structured output):
 
@@ -224,11 +226,14 @@ class Decision(BaseModel):
 
 **`ask_customer`** calls `interrupt(question)`, and the graph pauses there (see below).
 
-**`verify`** is deterministic. A decision is turned into ESCALATE if:
+**`verify`** is deterministic. `check_decision` lists problems with the model's decision:
 - it cites an evidence ID that doesn't exist;
 - it names a cause that isn't in the playbook;
-- it diagnoses a cause without citing **every** evidence kind that cause requires;
-- it still says ASK after one question has been asked.
+- it diagnoses a cause without citing **every** evidence kind that cause requires, **all from the same tool call**. A 503 on one call plus a single failed attempt on another proves nothing.
+
+If there are problems, or the model still wants to ASK after one question, the outcome becomes ESCALATE and `report` is an **escalation packet written in Python**: the failed checks, every piece of evidence with its run ID, and the ticket. The model's rejected reply and cause are kept in `decision` for the record, but never shown as the answer. Otherwise `report` is the model's reply, and `cause` is set only for an accepted diagnosis.
+
+`verify` checks the *structure* of a decision. It doesn't check every sentence of the reply; that's what an LLM judge in the LangSmith UI is for (section 5).
 
 ### The playbook
 
@@ -296,8 +301,8 @@ To get a trace ID, run the agent and copy the ID from the trace's URL in LangSmi
 | `model_turns` | How many times the model was called |
 
 ```bash
-.venv/bin/python evaluate_agent.py v1
-.venv/bin/python evaluate_agent.py v2
+.venv/bin/python evaluate_agent.py v1 3    # version, then repetitions (default 1)
+.venv/bin/python evaluate_agent.py v2 3
 ```
 
 The first run creates the dataset; later runs reuse it.
@@ -313,7 +318,7 @@ The first run creates the dataset; later runs reuse it.
 | `passed_checks` | The model's own decision passed `verify`. This separates "the system was right" from "the model was right". |
 
 ```bash
-.venv/bin/python evaluate_triage.py "what changed in this version"
+.venv/bin/python evaluate_triage.py "what changed in this version" 3   # note, then repetitions
 ```
 
 The target (`run_triage`) handles the pause: if the graph returns `__interrupt__`, it resumes with the scripted customer reply stored in the example.
@@ -324,15 +329,30 @@ Each run prints a link. In LangSmith: **Datasets & Experiments** → the dataset
 
 ### Results so far
 
-| Experiment | Result |
-|---|---|
-| Stage 1, v1 | flaky 0/3; everything else correct |
-| Stage 1, v2 | 14/14 |
-| Triage v1 | 8/10; 2 wrong answers got past the checks |
-| Triage v2 | 9/10; 1 wrong answer got past the checks |
-| Triage v3 | 9/10; 0 wrong answers got past the checks (the miss was escalated) |
+| Experiment | Runs | Result |
+|---|---|---|
+| Stage 1, v1 | 3 repetitions | 30/42: flaky 0/9, everything else correct |
+| Stage 1, v2 | 3 repetitions | 42/42 |
+| Triage v1 | 1 | 8/10; 2 wrong answers got past the checks |
+| Triage v2 | 1 | 9/10; 1 wrong answer got past the checks |
+| Triage v3 | 1 | 9/10; 0 wrong answers got past the checks |
+| Triage v4 (current) | 3 repetitions | 27/30; 0 wrong answers got past the checks |
 
-All are single runs with `gpt-4.1-mini`. Treat them as signals.
+All with `gpt-4.1-mini`. The triage miss is the same ticket in every run, the recovered run, and it is escalated.
+
+**Evaluators need checking too.** Repeating Stage 1 exposed a false negative: `correct` looked for the word "processing", and a correct answer saying "being processed" failed. It now matches "process". The four stored examples were updated, and LangSmith keeps the earlier dataset version.
+
+### Tests
+
+The deterministic parts (`build_evidence`, `check_decision`, `verify`) have tests in `tests/test_triage.py`. They use faked runs, so they need no network or model:
+
+```bash
+.venv/bin/python -m pytest -q
+```
+
+### Rebuilding the triage dataset
+
+`triage-tickets` points at real traces in `bookstore-agent`, and LangSmith deletes traces after the workspace's retention period. If the evidence comes back empty, delete the dataset in the LangSmith UI and run `evaluate_triage.py` again: it re-runs the agent for each scenario, checks every trace is readable, then writes a new dataset. Experiments on the old dataset won't be comparable with the new one.
 
 ### Evaluating from the UI
 
@@ -397,7 +417,7 @@ Open the **Studio UI** link. If port 2024 is busy, the server picks another and 
 2. In **Input**, set `ticket` to: `Customers keep being told to try again later. Can you help?` Leave the other fields empty.
 3. Click **Submit**. The run stops at `ask_customer`, and the thread shows the interrupt with its question: *"Could you send the ID or link of one conversation where this happened?"*
 4. Answer in the interrupt's reply box with the trace ID from walkthrough 1, for example `Here is one: <trace-id>`, and resume. (The exact button label depends on the Studio version.)
-5. The run continues: `find_trace` → `collect_evidence` → `decide` → `verify`. Open each node in the thread to see the state: the evidence list, the decision, and `verification` (empty means the checks passed).
+5. The run continues: `find_trace` → `collect_evidence` → `decide` → `verify`. Open each node in the thread to see the state: the evidence list, the model's `decision`, `verification` (empty means the checks passed) and `report`, the message that goes out.
 
 The same flow was tested through the server's API: it paused at `ask_customer` with that question, resumed with a run ID, and diagnosed `no_retry_on_transient_error`, citing the transient error and the single failed attempt.
 
@@ -444,6 +464,7 @@ If anything live fails, retry once, then switch to the recording and say so.
 | Studio: graph fails to load | Import error in your code | Read the `langgraph dev` terminal output |
 | `langgraph dev` complains about a checkpointer | A graph compiled with its own checkpointer | `studio.py` must use `build_triage(checkpointer=False)` |
 | Deprecation warning about `list_runs` | The old query API | Use `client.runs.query` / `client.traces.list_runs`, which are async |
+| Triage finds no runs for a dataset ticket | The trace has passed the retention period | Rebuild the dataset (section 5) |
 | An evaluation run is slow | Each example calls the model, and slow faults sleep | `max_concurrency=4` is set; be patient |
 
 ---

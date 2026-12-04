@@ -84,9 +84,10 @@ def create_dataset(client: Client) -> None:
 def check_traces(traces: list[str]) -> None:
     """Every ticket's trace must be readable in LangSmith before it becomes ground truth."""
     for trace in traces:
-        runs = asyncio.run(fetch_runs(trace))
-        if not any(not run.parent_run_ids for run in runs):
-            raise RuntimeError(f"trace {trace} is not readable in LangSmith; dataset not created")
+        try:
+            asyncio.run(fetch_runs(trace))
+        except TimeoutError as error:
+            raise RuntimeError(f"{error}; dataset not created") from error
 
 
 app = build_triage()

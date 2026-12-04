@@ -99,3 +99,30 @@ def test_citing_evidence_that_does_not_exist_is_rejected():
     evidence = build_evidence([root(), tool(1)])
     result = verify(state(evidence, outcome="NO_ISSUE_FOUND", cause=None, cited=["E99"]))
     assert result["outcome"] == "ESCALATE"
+
+
+def test_no_issue_is_rejected_when_the_trace_shows_a_problem():
+    evidence = build_evidence([root(), tool(1, error=SERVICE_DOWN)])  # one failure, never retried
+    result = verify(state(evidence, outcome="NO_ISSUE_FOUND", cause=None, cited=[by_kind(evidence, "final_answer")]))
+    assert result["outcome"] == "ESCALATE"
+    assert any("contradicts the trace" in p for p in result["verification"])
+
+
+def test_no_issue_is_accepted_on_a_healthy_trace():
+    evidence = build_evidence([root(answer="ai: Order A100 has shipped."), tool(1)])
+    result = verify(state(evidence, outcome="NO_ISSUE_FOUND", cause=None,
+                          cited=[by_kind(evidence, "final_answer")], reply="The agent answered correctly."))
+    assert result["outcome"] == "NO_ISSUE_FOUND"
+    assert result["report"] == "The agent answered correctly."
+
+
+def test_no_issue_without_a_trace_is_rejected():
+    result = verify(state([], outcome="NO_ISSUE_FOUND", cause=None, cited=[]))
+    assert result["outcome"] == "ESCALATE"
+
+
+def test_every_escalation_report_is_written_by_python():
+    evidence = build_evidence([root(status="error"), tool(1, error="TypeError('bad index')")])
+    result = verify(state(evidence, outcome="ESCALATE", cause=None, cited=[], reply="Looks like a bug."))
+    assert result["report"].startswith("Escalated to engineering")
+    assert "not verified" in result["report"]  # the model's notes are labelled as such

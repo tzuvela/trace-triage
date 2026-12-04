@@ -96,7 +96,8 @@ async def fetch_runs(trace_id: str) -> list:
             return runs
         previous = seen
         await asyncio.sleep(2)
-    return runs
+    # Fail closed: a trace that never settled may be missing the runs that matter.
+    raise TimeoutError(f"trace {trace_id} was missing or still incomplete in LangSmith")
 
 
 def build_evidence(runs: list) -> list[dict]:
@@ -131,6 +132,9 @@ def build_evidence(runs: list) -> list[dict]:
         if run.latency_seconds > playbook.SLOW_TOOL_SECONDS:
             add("tool_slow", run, f"{call} took {run.latency_seconds:.1f}s of the run's {root.latency_seconds:.1f}s.", call)
 
+    # Attempts are grouped by tool name and arguments: a retry repeats the same
+    # request. This is a heuristic: two separate requests with identical arguments
+    # count as attempts of one, and a long argument preview could be truncated.
     tries = Counter((run.name, run.inputs_preview) for run in tools)
     failures = Counter((run.name, run.inputs_preview) for run in tools if run.status == "error")
     for (name, args), count in tries.items():
@@ -160,7 +164,10 @@ def find_trace(state: Triage) -> dict:
 
 
 def collect_evidence(state: Triage) -> dict:
-    runs = asyncio.run(fetch_runs(state["trace_id"]))
+    try:
+        runs = asyncio.run(fetch_runs(state["trace_id"]))
+    except TimeoutError:
+        return {"evidence": []}  # nothing to stand on: verify will not let a diagnosis through
     return {"evidence": build_evidence(runs)}
 
 
@@ -188,6 +195,13 @@ def check_decision(decision: dict, evidence: list[dict]) -> list[str]:
     """Problems with the model's decision. An empty list means it passed."""
     by_id = {e["id"]: e for e in evidence}
     problems = [f"{i} is not in the evidence" for i in decision["evidence"] if i not in by_id]
+    cited = [by_id[i] for i in decision["evidence"] if i in by_id]
+    if decision["outcome"] == "NO_ISSUE_FOUND":
+        shown = sorted(playbook.PROBLEM_KINDS & {e["kind"] for e in evidence})
+        if shown:
+            problems.append(f"'no issue' contradicts the trace, which shows {', '.join(shown)}")
+        if not any(e["kind"] in ("final_answer", "tool_result") for e in cited):
+            problems.append("'no issue' must cite the agent's answer or a successful tool result")
     if decision["outcome"] != "DIAGNOSE":
         return problems
     cause = playbook.PLAYBOOK.get(decision["cause"] or "")
@@ -195,7 +209,6 @@ def check_decision(decision: dict, evidence: list[dict]) -> list[str]:
         return problems + [f"'{decision['cause']}' is not a playbook cause"]
     # Every kind the cause needs must be cited, and from the same tool call:
     # a 503 on one call plus a single failed attempt on another proves nothing.
-    cited = [by_id[i] for i in decision["evidence"] if i in by_id]
     needed = set(cause["evidence"])
     if not any(needed <= {e["kind"] for e in cited if e["call"] == call} for call in {e["call"] for e in cited}):
         problems.append(f"'{decision['cause']}' needs cited evidence of kind {sorted(needed)} from one tool call")
@@ -203,15 +216,18 @@ def check_decision(decision: dict, evidence: list[dict]) -> list[str]:
 
 
 def escalation_packet(state: Triage, problems: list[str]) -> str:
-    """Written by Python, never by the model, so a rejected diagnosis can't leak out."""
+    """Written by Python, never by the model, so a rejected answer can't leak out."""
     lines = ["Escalated to engineering: triage could not confirm a cause."]
     if problems:
-        lines += ["", "The proposed diagnosis failed these checks:"] + [f"- {p}" for p in problems]
+        lines += ["", "The proposed answer failed these checks:"] + [f"- {p}" for p in problems]
     if state["decision"]["outcome"] == "ASK":
         lines += ["", f"Still missing after one question: {state['decision']['question']}"]
+    if state["decision"]["outcome"] == "ESCALATE" and not problems:
+        lines += ["", "Triage notes (written by the model, not verified):", state["decision"]["reply"]]
     evidence = state.get("evidence") or []
     lines += ["", "Evidence collected:"]
-    lines += [f"- {e['id']} [{e['kind']}] {e['text']} (run {e['run_id']})" for e in evidence] or ["- none: no trace was available"]
+    lines += [f"- {e['id']} [{e['kind']}] {e['text']} (run {e['run_id']})" for e in evidence] or [
+        "- none: there was no trace, or it was missing or incomplete in LangSmith"]
     lines += ["", "Ticket:", state["ticket"]]
     return "\n".join(lines)
 
@@ -220,7 +236,8 @@ def verify(state: Triage) -> dict:
     """Deterministic checks. A decision that fails them is escalated with a packet written here."""
     decision = state["decision"]
     problems = check_decision(decision, state.get("evidence") or [])
-    if problems or decision["outcome"] == "ASK":  # ASK here means we already asked once
+    # Every escalation is written by Python. ASK here means we already asked once.
+    if problems or decision["outcome"] in ("ASK", "ESCALATE"):
         return {"outcome": "ESCALATE", "cause": None, "verification": problems,
                 "report": escalation_packet(state, problems)}
     cause = decision["cause"] if decision["outcome"] == "DIAGNOSE" else None

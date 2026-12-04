@@ -10,6 +10,10 @@ tool_attempts, failed_once, failed_every_attempt, recovered_after_retry, final_a
 
 SLOW_TOOL_SECONDS = 3
 
+# Evidence kinds that mean something went wrong. "No issue found" can't be
+# claimed while the trace shows any of them.
+PROBLEM_KINDS = {"run_crashed", "tool_error", "failed_once", "failed_every_attempt", "tool_slow"}
+
 PLAYBOOK = {
     "no_retry_on_transient_error": {
         "looks_like": "A tool failed with a temporary error (503, timeout) and the agent gave up "

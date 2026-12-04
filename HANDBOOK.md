@@ -196,7 +196,7 @@ No field has a reducer, so each node's return value replaces that field.
 
 **`find_trace`** looks for a trace ID in the ticket with a regular expression. There's no model call here: don't use an LLM for what a regex does.
 
-**`collect_evidence`** reads the trace from LangSmith and turns it into numbered facts. It uses `client.traces.list_runs()`, the new query API, which is async, hence the `asyncio.run`. A fresh trace can come back incomplete (friction log, entry 3), and nothing in the response says so. So it reads until the root run is present, every run has finished, and two reads in a row return the same runs. That makes a complete trace very likely, not certain: trace reads are *eventually consistent*. `build_evidence` then produces facts like these:
+**`collect_evidence`** reads the trace from LangSmith and turns it into numbered facts. It uses `client.traces.list_runs()`, the new query API, which is async, hence the `asyncio.run`. A fresh trace can come back incomplete (friction log, entry 3), and nothing in the response says so. So it reads until the root run is present, every run has finished, and two reads in a row return the same runs. That makes a complete trace very likely, not certain: trace reads are *eventually consistent*. If the trace never settles (about 30 seconds), it **fails closed**: no evidence is collected, and `verify` won't accept a diagnosis or "no issue" without evidence, so the ticket is escalated. `build_evidence` then produces facts like these:
 
 | Kind | Example |
 |---|---|
@@ -211,7 +211,7 @@ No field has a reducer, so each node's return value replaces that field.
 | `recovered_after_retry` | Tried 3 times: 2 failed, 1 succeeded. |
 | `final_answer` | The agent's final answer: ... |
 
-Each fact keeps the ID of the run it came from, so every claim can be clicked through to LangSmith. Facts about a tool also carry `call`, the tool name and arguments (for example `lookup_order(A100)`), so `verify` can tell which facts belong to the same call.
+Each fact keeps the ID of the run it came from, so every claim can be clicked through to LangSmith. Facts about a tool also carry `call`, the tool name and arguments (for example `lookup_order(A100)`), so `verify` can tell which facts belong to the same call. This grouping is a deliberate heuristic: a retry repeats the same request, so attempts with the same tool and arguments are counted together. Its limits: two genuinely separate requests with identical arguments would also be counted as one request's attempts, and a very long argument could be truncated in the preview.
 
 **`decide`** is the only model call. It gets the rules, the playbook, the ticket and the evidence list, and must return a `Decision` (structured output):
 
@@ -229,9 +229,12 @@ class Decision(BaseModel):
 **`verify`** is deterministic. `check_decision` lists problems with the model's decision:
 - it cites an evidence ID that doesn't exist;
 - it names a cause that isn't in the playbook;
-- it diagnoses a cause without citing **every** evidence kind that cause requires, **all from the same tool call**. A 503 on one call plus a single failed attempt on another proves nothing.
+- it diagnoses a cause without citing **every** evidence kind that cause requires, **all from the same tool call**. A 503 on one call plus a single failed attempt on another proves nothing;
+- it says NO_ISSUE_FOUND while the trace shows a problem (`playbook.PROBLEM_KINDS`: a crash, a tool error, an unretried or always-failing call, a slow tool), or without citing the agent's answer or a successful tool result.
 
-If there are problems, or the model still wants to ASK after one question, the outcome becomes ESCALATE and `report` is an **escalation packet written in Python**: the failed checks, every piece of evidence with its run ID, and the ticket. The model's rejected reply and cause are kept in `decision` for the record, but never shown as the answer. Otherwise `report` is the model's reply, and `cause` is set only for an accepted diagnosis.
+The outcome becomes ESCALATE when there are problems, when the model still wants to ASK after one question, or when the model chose ESCALATE itself. **Every escalation report is written by Python**: the failed checks, every piece of evidence with its run ID, and the ticket. If the model chose to escalate, its notes are attached and labelled "not verified". A rejected reply and cause are kept in `decision` for the record, but never shown as the answer. Otherwise `report` is the model's reply, and `cause` is set only for an accepted diagnosis.
+
+ASK needs no extra check: the edges allow only one question, and if the model gives no question text, `ask_customer` uses a standard one.
 
 `verify` checks the *structure* of a decision. It doesn't check every sentence of the reply; that's what an LLM judge in the LangSmith UI is for (section 5).
 
@@ -336,9 +339,10 @@ Each run prints a link. In LangSmith: **Datasets & Experiments** → the dataset
 | Triage v1 | 1 | 8/10; 2 wrong answers got past the checks |
 | Triage v2 | 1 | 9/10; 1 wrong answer got past the checks |
 | Triage v3 | 1 | 9/10; 0 wrong answers got past the checks |
-| Triage v4 (current) | 3 repetitions | 27/30; 0 wrong answers got past the checks |
+| Triage v4 | 3 repetitions | 27/30; 0 wrong answers got past the checks |
+| Triage v5 (current) | 3 repetitions | 28/30; 0 wrong answers got past the checks |
 
-All with `gpt-4.1-mini`. The triage miss is the same ticket in every run, the recovered run, and it is escalated.
+All with `gpt-4.1-mini`. The two misses are the same ticket, the recovered run, and both were escalated. They count as wrong: the right answer was "no issue found". The system trades some coverage for safety.
 
 **Evaluators need checking too.** Repeating Stage 1 exposed a false negative: `correct` looked for the word "processing", and a correct answer saying "being processed" failed. It now matches "process". The four stored examples were updated, and LangSmith keeps the earlier dataset version.
 
@@ -360,11 +364,12 @@ Experiments can also be set up and scored from the LangSmith UI, not only from t
 
 1. In LangSmith, open **Datasets & Experiments** → `triage-tickets` → the **Evaluators** tab.
 2. Click **+ Evaluator** → **Create from scratch** → **LLM-as-a-Judge**.
-3. Write a judge prompt, for example: *"Does the reply make any claim that is not supported by the evidence list? Answer true if every claim is supported."* Map the run's output `reply` into it.
-4. Save. From now on, the judge scores every new experiment on this dataset automatically.
-5. Run `evaluate_triage.py` again, then compare the new experiment with the previous one in the UI.
+3. Name it `reply_grounded`. Prompt: *"Ticket: {ticket}. Evidence from the trace: {evidence}. Reply: {reply}. Is every factual claim in the reply supported by the evidence? Identify any unsupported claims, then answer true if all claims are supported, false otherwise."*
+4. Map `ticket` to the example input `ticket`, and `evidence` and `reply` to the run outputs of the same names.
+5. Save. From now on, the judge scores every new experiment on this dataset automatically.
+6. Run `evaluate_triage.py "UI judge added" 3`, then compare the new experiment with the previous one in the UI.
 
-A second option is Studio's **Run experiment** (section 6). Both are still to be tried; note anything confusing in the friction log.
+The second UI route is Studio's **Run experiment** (section 6, walkthrough 4). Note anything confusing in the friction log as you go.
 
 ---
 
@@ -431,11 +436,22 @@ A good use: in a finished triage thread, edit the evidence list (delete the `fai
 
 ### Walkthrough 4: run an experiment from Studio
 
-With a graph open, click **Run experiment** at the top right, choose a dataset and click **Start**. Studio runs the graph on every example; evaluators bound to the dataset (section 5) score the results.
+With the **`triage`** graph open, click **Run experiment** at the top right, choose `triage-tickets` with the split **`has_trace`**, and click **Start**. Studio runs the graph on each example; evaluators bound to the dataset score the results.
 
-Caveats, not yet tested:
-- The dataset's inputs must match the graph's input. `triage-tickets` has `ticket` (matches) and `customer_reply` (not a graph field).
-- Tickets that need a question will stop at the interrupt, because nobody answers it during an experiment.
+Why the split: the seven tickets in `has_trace` include a trace ID. The other three need a question, and nobody answers it during an experiment, so they would stop at the pause. The extra `customer_reply` input is ignored by the graph (tested against the dev server).
+
+A Studio experiment records the graph's final state as the run's outputs: `outcome`, `cause`, `report`, `evidence`. So to score correctness in the UI, add a **Code** evaluator to the dataset (Evaluators tab, + Evaluator, Code), along these lines:
+
+```python
+def perform_eval(run, example):
+    got, want = run["outputs"], example["outputs"]
+    right = got.get("outcome") == want["outcome"]
+    if right and want["outcome"] == "DIAGNOSE":
+        right = got.get("cause") == want["cause"]
+    return {"correct_ui": right}
+```
+
+Check the function signature against the template the panel shows; the LangSmith docs use `perform_eval(run, example)` for evaluators bound to a dataset. Bound evaluators only score experiments started after they were added.
 
 ---
 

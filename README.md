@@ -1,6 +1,8 @@
 # LangGraph Trace Triage
 
-Work in progress.
+A LangGraph support agent with reproducible faults, and a LangGraph workflow that triages support tickets about it from its LangSmith traces. Both are evaluated with LangSmith experiments.
+
+Tested with Python 3.13, `langgraph` 1.2.24, `langchain` 1.5.2, `langchain-openai` 1.8.5, `langsmith` 0.16.3, `langgraph-cli` 0.4.45 and `gpt-4.1-mini`.
 
 ## Stage 1: a bookstore agent, evaluated under tool failures
 
@@ -32,13 +34,16 @@ Python reads the trace from LangSmith and turns it into numbered evidence. The m
 | v1: evidence kinds only | 8/10 | 2 (a crash diagnosed as "no retry") |
 | v2: temporary errors measured separately | 9/10 | 1 (a recovered run diagnosed as "no retry") |
 | v3: retries classified; a diagnosis must cite every required kind | 9/10 | 0 |
-| v4 (current): evidence from one tool call; escalation packet written in Python; 3 repetitions | 27/30 | 0 |
+| v4: evidence from one tool call; escalation packet written in Python; 3 repetitions | 27/30 | 0 |
+| v5 (current): checks for every outcome; every escalation written in Python; trace reads fail closed; 3 repetitions | 28/30 | 0 |
 
-The remaining miss is the same ticket every time: the customer says users were told to "try again later", but the trace shows the agent retried and recovered. The model believes the ticket over the trace and proposes "no retry"; `verify` rejects it, because there is no single failed attempt to cite, and escalates with a packet written in Python. The rejected diagnosis never reaches the customer.
+How to read 28/30: 28 decisions were right; the other 2 were **safe escalations, not correct answers**. Both are the same ticket: the customer says users were told to "try again later", but the trace shows the agent retried and recovered, so the right answer is "no issue found". The model sometimes believes the ticket over the trace and proposes "no retry"; `verify` rejects it, because there is no single failed attempt to cite, and escalates with a packet written in Python. The system favours safety over coverage: a wrong diagnosis never reaches the customer, at the cost of sometimes escalating a ticket it could have closed.
 
-`verify` checks the structure of a decision (real evidence IDs, a playbook cause, the required facts from one tool call). It does not check every sentence of the reply; that is what an LLM judge in the LangSmith UI is for.
+`verify` checks the structure of every decision: real evidence IDs; for a diagnosis, a playbook cause with all its required facts from one tool call; for "no issue found", no problem in the trace and a cited answer or successful tool result. Every escalation is written by Python. It does not check every sentence of a reply; that is what an LLM judge in the LangSmith UI is for.
 
-The deterministic parts are covered by tests: `.venv/bin/python -m pytest -q`.
+**Known limitation:** attempts are grouped by tool name and argument preview, because a retry repeats the same request. Two genuinely separate requests with identical arguments would count as attempts of one.
+
+The deterministic parts are covered by 13 tests: `.venv/bin/python -m pytest -q`.
 
 Try it:
 
@@ -56,6 +61,6 @@ cp .env.example .env   # add your keys
 .venv/bin/python evaluate_triage.py "what changed"
 ```
 
-**Start with `HANDBOOK.md`**: how everything works, how to run it, and how to operate it in LangSmith Studio (`langgraph dev`).
+**To run it, follow `RUNBOOK.md`.** For how everything works, read `HANDBOOK.md`.
 
 `FRICTION_LOG.md` collects what was confusing along the way. 

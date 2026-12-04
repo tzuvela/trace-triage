@@ -6,6 +6,7 @@ The first run creates the dataset: it runs the bookstore agent once per
 scenario (so the traces exist in LangSmith) and writes a ticket for each.
 """
 
+import asyncio
 import sys
 import uuid
 
@@ -14,7 +15,7 @@ from langgraph.types import Command
 from langsmith import Client, evaluate
 
 from bookstore import ask
-from triage import MODEL, build_triage
+from triage import MODEL, build_triage, fetch_runs
 
 DATASET = "triage-tickets"
 
@@ -54,14 +55,20 @@ SCENARIOS = [
 
 
 def create_dataset(client: Client) -> None:
-    examples = []
+    examples, traces = [], []
     for fault, version, question, ticket, reply, expected in SCENARIOS:
         trace = str(uuid.uuid4())
-        if fault:
+        if fault == "bug":
             try:
                 ask(question, fault, version, run_id=trace)
-            except Exception:
-                pass  # the "bug" fault crashes the agent, which is the point
+            except TypeError:
+                pass  # the expected crash: the "bug" fault is a coding mistake
+            else:
+                raise RuntimeError("the bug fault was supposed to crash the agent")
+        elif fault:
+            ask(question, fault, version, run_id=trace)  # any other error stops the build
+        if fault:
+            traces.append(trace)
         examples.append({
             "inputs": {"ticket": ticket.format(trace=trace),
                        "customer_reply": reply.format(trace=trace) if reply else None},
@@ -69,8 +76,17 @@ def create_dataset(client: Client) -> None:
             "metadata": {"fault": fault, "agent_version": version},
         })
     wait_for_all_tracers()
+    check_traces(traces)
     dataset = client.create_dataset(DATASET, description="Support tickets about bookstore-agent traces")
     client.create_examples(dataset_id=dataset.id, examples=examples)
+
+
+def check_traces(traces: list[str]) -> None:
+    """Every ticket's trace must be readable in LangSmith before it becomes ground truth."""
+    for trace in traces:
+        runs = asyncio.run(fetch_runs(trace))
+        if not any(not run.parent_run_ids for run in runs):
+            raise RuntimeError(f"trace {trace} is not readable in LangSmith; dataset not created")
 
 
 app = build_triage()

@@ -71,10 +71,17 @@ class Triage(TypedDict, total=False):
 # --- Evidence: plain Python over the trace ----------------------------------
 
 async def fetch_runs(trace_id: str) -> list:
-    """All runs in one trace. Waits for the trace to finish arriving in LangSmith."""
+    """All runs in one trace.
+
+    Traces arrive in LangSmith a few runs at a time, and nothing in the
+    response says whether all have arrived. So read until the root run is
+    there, every run has finished, and two reads in a row agree. That makes
+    a complete trace very likely, not certain.
+    """
     client = Client()
     project = await client.aread_project(project_name=PATIENT_PROJECT)
-    for _ in range(10):
+    previous = None
+    for _ in range(15):
         response = await client.traces.list_runs(
             trace_id,
             project_id=str(project.id),
@@ -82,9 +89,13 @@ async def fetch_runs(trace_id: str) -> list:
                      "ERROR_PREVIEW", "INPUTS_PREVIEW", "OUTPUTS_PREVIEW", "PARENT_RUN_IDS"],
         )
         runs = sorted(response.items, key=lambda run: run.start_time)
-        if any(not run.parent_run_ids and run.status in ("success", "error") for run in runs):
+        finished = any(not run.parent_run_ids for run in runs) and all(
+            run.status in ("success", "error") for run in runs)
+        seen = {str(run.id) for run in runs} if finished else None
+        if seen and seen == previous:
             return runs
-        await asyncio.sleep(3)
+        previous = seen
+        await asyncio.sleep(2)
     return runs
 
 

@@ -86,10 +86,10 @@ def run_triage(inputs: dict) -> dict:
         result = app.invoke(Command(resume=reply), config)
     return {
         "outcome": result["outcome"],
-        "cause": result["decision"]["cause"],
+        "cause": result["cause"],
         "asked": asked,
         "verification": result["verification"],
-        "reply": result["decision"]["reply"],
+        "reply": result["report"],
     }
 
 

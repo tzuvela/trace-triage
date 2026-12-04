@@ -62,8 +62,10 @@ class Triage(TypedDict, total=False):
     evidence: list[dict]
     decision: dict
     questions_asked: int
-    outcome: str
-    verification: list[str]
+    outcome: str             # final, after verify
+    cause: Optional[str]     # set only when verify accepted a diagnosis
+    verification: list[str]  # why verify rejected the model's decision, if it did
+    report: str              # what goes out: the model's reply, or a packet built in Python
 
 
 # --- Evidence: plain Python over the trace ----------------------------------
@@ -90,8 +92,9 @@ def build_evidence(runs: list) -> list[dict]:
     """Turn runs into numbered facts, each pointing at the run it came from."""
     evidence = []
 
-    def add(kind, run, text):
-        evidence.append({"id": f"E{len(evidence) + 1}", "kind": kind, "run_id": str(run.id), "text": text})
+    def add(kind, run, text, call=None):
+        evidence.append({"id": f"E{len(evidence) + 1}", "kind": kind, "run_id": str(run.id),
+                         "text": text, "call": call})
 
     def first_line(text):
         return (text or "").split("Traceback")[0].strip()
@@ -111,11 +114,11 @@ def build_evidence(runs: list) -> list[dict]:
         if run.status == "error":
             error = first_line(run.error_preview)
             temporary = any(sign in error for sign in ("503", "429", "Timeout", "timed out"))
-            add("tool_error_transient" if temporary else "tool_error", run, f"{call} failed: {error}")
+            add("tool_error_transient" if temporary else "tool_error", run, f"{call} failed: {error}", call)
         else:
-            add("tool_result", run, f"{call} returned: {run.outputs_preview}")
+            add("tool_result", run, f"{call} returned: {run.outputs_preview}", call)
         if run.latency_seconds > playbook.SLOW_TOOL_SECONDS:
-            add("tool_slow", run, f"{call} took {run.latency_seconds:.1f}s of the run's {root.latency_seconds:.1f}s.")
+            add("tool_slow", run, f"{call} took {run.latency_seconds:.1f}s of the run's {root.latency_seconds:.1f}s.", call)
 
     tries = Counter((run.name, run.inputs_preview) for run in tools)
     failures = Counter((run.name, run.inputs_preview) for run in tools if run.status == "error")
@@ -130,7 +133,8 @@ def build_evidence(runs: list) -> list[dict]:
         else:
             kind = "recovered_after_retry"
         first = next(run for run in tools if (run.name, run.inputs_preview) == (name, args))
-        add(kind, first, f"{name}({args}) was tried {count} time(s): {failed} failed, {count - failed} succeeded.")
+        add(kind, first, f"{name}({args}) was tried {count} time(s): {failed} failed, {count - failed} succeeded.",
+            f"{name}({args})")
 
     if root.outputs_preview:
         add("final_answer", root, f"The agent's final answer: {root.outputs_preview}")
@@ -169,22 +173,47 @@ def ask_customer(state: Triage) -> dict:
     return {"ticket": ticket, "questions_asked": state.get("questions_asked", 0) + 1, "evidence": []}
 
 
-def verify(state: Triage) -> dict:
-    """Deterministic checks. A decision that fails them is escalated, not sent."""
-    decision = state["decision"]
-    by_id = {e["id"]: e for e in state.get("evidence") or []}
+def check_decision(decision: dict, evidence: list[dict]) -> list[str]:
+    """Problems with the model's decision. An empty list means it passed."""
+    by_id = {e["id"]: e for e in evidence}
     problems = [f"{i} is not in the evidence" for i in decision["evidence"] if i not in by_id]
-    if decision["outcome"] == "DIAGNOSE":
-        cause = playbook.PLAYBOOK.get(decision["cause"] or "")
-        if cause is None:
-            problems.append(f"'{decision['cause']}' is not a playbook cause")
-        else:
-            cited = {by_id[i]["kind"] for i in decision["evidence"] if i in by_id}
-            missing = set(cause["evidence"]) - cited
-            if missing:
-                problems.append(f"'{decision['cause']}' needs cited evidence of kind {sorted(missing)}")
-    escalate = problems or decision["outcome"] == "ASK"
-    return {"outcome": "ESCALATE" if escalate else decision["outcome"], "verification": problems}
+    if decision["outcome"] != "DIAGNOSE":
+        return problems
+    cause = playbook.PLAYBOOK.get(decision["cause"] or "")
+    if cause is None:
+        return problems + [f"'{decision['cause']}' is not a playbook cause"]
+    # Every kind the cause needs must be cited, and from the same tool call:
+    # a 503 on one call plus a single failed attempt on another proves nothing.
+    cited = [by_id[i] for i in decision["evidence"] if i in by_id]
+    needed = set(cause["evidence"])
+    if not any(needed <= {e["kind"] for e in cited if e["call"] == call} for call in {e["call"] for e in cited}):
+        problems.append(f"'{decision['cause']}' needs cited evidence of kind {sorted(needed)} from one tool call")
+    return problems
+
+
+def escalation_packet(state: Triage, problems: list[str]) -> str:
+    """Written by Python, never by the model, so a rejected diagnosis can't leak out."""
+    lines = ["Escalated to engineering: triage could not confirm a cause."]
+    if problems:
+        lines += ["", "The proposed diagnosis failed these checks:"] + [f"- {p}" for p in problems]
+    if state["decision"]["outcome"] == "ASK":
+        lines += ["", f"Still missing after one question: {state['decision']['question']}"]
+    evidence = state.get("evidence") or []
+    lines += ["", "Evidence collected:"]
+    lines += [f"- {e['id']} [{e['kind']}] {e['text']} (run {e['run_id']})" for e in evidence] or ["- none: no trace was available"]
+    lines += ["", "Ticket:", state["ticket"]]
+    return "\n".join(lines)
+
+
+def verify(state: Triage) -> dict:
+    """Deterministic checks. A decision that fails them is escalated with a packet written here."""
+    decision = state["decision"]
+    problems = check_decision(decision, state.get("evidence") or [])
+    if problems or decision["outcome"] == "ASK":  # ASK here means we already asked once
+        return {"outcome": "ESCALATE", "cause": None, "verification": problems,
+                "report": escalation_packet(state, problems)}
+    cause = decision["cause"] if decision["outcome"] == "DIAGNOSE" else None
+    return {"outcome": decision["outcome"], "cause": cause, "verification": [], "report": decision["reply"]}
 
 
 # --- Edges -------------------------------------------------------------------
@@ -220,12 +249,10 @@ def build_triage(checkpointer=True):
 
 
 def show(result: dict) -> None:
-    decision = result["decision"]
-    print(f"\nOutcome: {result['outcome']}" + (f" ({decision['cause']})" if decision.get("cause") else ""))
-    print(f"Cited: {', '.join(decision['evidence']) or 'nothing'}")
-    for problem in result["verification"]:
-        print(f"Failed check: {problem}")
-    print(f"\n{decision['reply']}")
+    print(f"\nOutcome: {result['outcome']}" + (f" ({result['cause']})" if result["cause"] else ""))
+    if not result["verification"]:
+        print(f"Cited: {', '.join(result['decision']['evidence']) or 'nothing'}")
+    print(f"\n{result['report']}")
 
 
 if __name__ == "__main__":

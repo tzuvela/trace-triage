@@ -205,19 +205,6 @@ The UI side of the evaluation. Follow `HANDBOOK.md`, section 5 ("Evaluating from
 4. Take two screenshots: the judge's scores, and the Studio experiment's results.
 5. Note anything confusing in `FRICTION_LOG.md`.
 
-## 10. The day before the demo
-
-- [ ] Run steps 3–7 once more, so all experiments are fresh.
-- [ ] Record the demo (Studio + LangSmith, about 7 minutes) as a backup video.
-- [ ] Rehearse the full talk twice with a timer.
-- [ ] Check traces in the `triage-tickets` dataset still exist: `evaluate_triage.py` should not return empty evidence. If it does, see `HANDBOOK.md` → "Rebuilding the triage dataset".
-
-## 11. On the morning
-
-- [ ] Start `langgraph dev` and open Studio, the `bookstore-agent` project and the experiments in separate tabs.
-- [ ] Run `bookstore.py flaky v1` once to warm up, and keep its trace ID to hand.
-- [ ] Close everything else; turn off notifications.
-
 ## If something goes wrong
 
 | Symptom | Fix |

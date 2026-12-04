@@ -10,10 +10,9 @@ This is the guide to the whole project: what each file does, how a run flows thr
 4. [Stage 2: Trace Triage](#4-stage-2-trace-triage)
 5. [Evaluation in LangSmith](#5-evaluation-in-langsmith)
 6. [Operating LangSmith Studio](#6-operating-langsmith-studio)
-7. [The demo, step by step](#7-the-demo-step-by-step)
-8. [Troubleshooting](#8-troubleshooting)
-9. [Glossary](#9-glossary)
-10. [Questions to be ready for](#10-questions-to-be-ready-for)
+7. [Troubleshooting](#7-troubleshooting)
+8. [Glossary](#8-glossary)
+9. [Design decisions](#9-design-decisions)
 
 ---
 
@@ -51,7 +50,7 @@ The design principle in one line: **Python measures, the model interprets, Pytho
 | `evaluate_triage.py` | ~135 | Builds the `triage-tickets` dataset from real traces and runs a Stage 2 experiment |
 | `studio.py`, `langgraph.json` | ~25 | What `langgraph dev` serves to LangSmith Studio |
 | `FRICTION_LOG.md` | | What was confusing, with suggestions for the LangChain team |
-| `docs/` | | Design review, draft test cases, background research |
+| `RUNBOOK.md` | | Every command to run, in order, with the output to expect |
 
 ---
 
@@ -451,26 +450,11 @@ def perform_eval(run, example):
     return {"correct_ui": right}
 ```
 
-Check the function signature against the template the panel shows; the LangSmith docs use `perform_eval(run, example)` for evaluators bound to a dataset. Bound evaluators only score experiments started after they were added.
+Check the function signature against the template the evaluator form shows; the LangSmith docs use `perform_eval(run, example)` for evaluators bound to a dataset. Bound evaluators only score experiments started after they were added.
 
 ---
 
-## 7. The demo, step by step
-
-Before the call: start the dev server, open Studio and LangSmith in two tabs, and keep the backup recording ready.
-
-| Step | Where | What to do | What to say |
-|---|---|---|---|
-| 1 | Studio, `bookstore_v1` | Submit "Where is my order A100?". Open the trace. | One 503, and the model gives up, even though the next call would have worked. |
-| 2 | Studio, `triage` | Ticket with that trace ID. Open `decide` and `verify`. | It diagnosed no retry, and cited the two facts the playbook requires. |
-| 3 | Studio, `triage` | Ticket with no ID. Answer the pause. | It asks one question instead of guessing; the graph is paused in the checkpointer. |
-| 4 | LangSmith | Compare the experiments: Stage 1 v1 against v2, triage v1 against v3. | Each fix came from reading one failure; the evaluation caught a regression. |
-
-If anything live fails, retry once, then switch to the recording and say so.
-
----
-
-## 8. Troubleshooting
+## 7. Troubleshooting
 
 | Symptom | Likely cause | Fix |
 |---|---|---|
@@ -485,7 +469,7 @@ If anything live fails, retry once, then switch to the recording and say so.
 
 ---
 
-## 9. Glossary
+## 8. Glossary
 
 | Term | Meaning here |
 |---|---|
@@ -509,7 +493,7 @@ If anything live fails, retry once, then switch to the recording and say so.
 
 ---
 
-## 10. Questions to be ready for
+## 9. Design decisions
 
 **Why a conditional edge, not an `if` inside a node?**
 The routing is visible in the graph, in Studio and in the traces. Each node does one job, and paths can be tested and changed separately.

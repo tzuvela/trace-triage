@@ -63,4 +63,4 @@ cp .env.example .env   # add your keys
 
 **To run it, follow `RUNBOOK.md`.** For how everything works, read `HANDBOOK.md`.
 
-`FRICTION_LOG.md` collects what was confusing along the way. 
+`FRICTION_LOG.md` collects what was confusing along the way.

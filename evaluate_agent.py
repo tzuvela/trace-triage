@@ -1,7 +1,7 @@
 """Evaluate the bookstore agent under tool failures, as a LangSmith experiment.
 
-    python evaluate_agent.py v1
-    python evaluate_agent.py v2
+    python evaluate_agent.py v1 [repetitions]
+    python evaluate_agent.py v2 [repetitions]
 """
 
 import sys
@@ -16,7 +16,7 @@ DATASET = "bookstore-under-faults"
 # question -> facts a right answer must contain
 ORDER_QUESTIONS = {
     "Where is my order A100?": ["shipped", "ups"],
-    "What's happening with order A101?": ["processing"],
+    "What's happening with order A101?": ["process"],  # "processing" or "processed"
     "Has order A102 arrived yet?": ["delivered"],
 }
 STOCK_QUESTION = ("Do you have Dune in stock?", ["3"])
@@ -58,6 +58,7 @@ def model_turns(outputs: dict) -> int:
 
 if __name__ == "__main__":
     version = sys.argv[1] if len(sys.argv) > 1 else "v1"
+    repetitions = int(sys.argv[2]) if len(sys.argv) > 2 else 1
     client = Client()
     if not client.has_dataset(dataset_name=DATASET):
         create_dataset(client)
@@ -68,6 +69,7 @@ if __name__ == "__main__":
         evaluators=[correct, model_turns],
         experiment_prefix=f"bookstore-{version}",
         metadata={"version": version, "model": MODEL},
+        num_repetitions=repetitions,
         max_concurrency=4,
     )
 

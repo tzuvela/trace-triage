@@ -1,6 +1,6 @@
 """Evaluate Trace Triage on support tickets about real bookstore-agent traces.
 
-    python evaluate_triage.py "what changed in this version"
+    python evaluate_triage.py "what changed in this version" [repetitions]
 
 The first run creates the dataset: it runs the bookstore agent once per
 scenario (so the traces exist in LangSmith) and writes a ticket for each.
@@ -128,6 +128,7 @@ def passed_checks(outputs: dict) -> bool:
 
 if __name__ == "__main__":
     note = sys.argv[1] if len(sys.argv) > 1 else ""
+    repetitions = int(sys.argv[2]) if len(sys.argv) > 2 else 1
     client = Client()
     if not client.has_dataset(dataset_name=DATASET):
         create_dataset(client)
@@ -139,13 +140,23 @@ if __name__ == "__main__":
         experiment_prefix="triage",
         description=note,
         metadata={"model": MODEL, "note": note},
+        num_repetitions=repetitions,
         max_concurrency=4,
     )
 
-    print()
+    # One line per ticket: how many of its repetitions were right.
+    tally = {}
     for row in results:
         scores = {r.key: r.score for r in row["evaluation_results"]["results"]}
-        expected, got = row["example"].outputs, row["run"].outputs
-        mark = "ok  " if scores["correct"] else "MISS"
-        print(f"{mark} expected {expected['outcome']:15} got {got['outcome']:15} "
-              f"{got['cause'] or '':28} asked={got['asked']!s:5} checks={'ok' if scores['passed_checks'] else got['verification']}")
+        line = tally.setdefault(row["example"].id, {"expected": row["example"].outputs["outcome"],
+                                                   "ticket": row["example"].inputs["ticket"], "right": 0,
+                                                   "slipped": 0, "got": []})
+        line["right"] += bool(scores["correct"])
+        line["slipped"] += bool(not scores["correct"] and scores["passed_checks"])
+        line["got"].append(row["run"].outputs["outcome"])
+    print()
+    for line in tally.values():
+        print(f"{line['right']}/{repetitions}  expected {line['expected']:15} got {', '.join(line['got']):45} {line['ticket'][:50]}")
+    right = sum(line["right"] for line in tally.values())
+    slipped = sum(line["slipped"] for line in tally.values())
+    print(f"\nCorrect: {right}/{len(tally) * repetitions}. Wrong answers that got past the checks: {slipped}.")

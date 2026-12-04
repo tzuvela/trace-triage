@@ -4,3 +4,4 @@ langchain-openai>=1.8
 langsmith>=0.16
 python-dotenv
 langgraph-cli[inmem]>=0.4
+pytest

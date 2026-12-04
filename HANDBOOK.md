@@ -59,8 +59,8 @@ The design principle in one line: **Python measures, the model interprets, Pytho
 You need Python 3.11 or later, an OpenAI API key and a LangSmith API key for your EU workspace.
 
 ```bash
-git clone https://github.com/tzuvela/langgraph-trace-triage
-cd langgraph-trace-triage
+git clone https://github.com/tzuvela/trace-triage
+cd trace-triage
 python3 -m venv .venv
 .venv/bin/pip install -r requirements.txt
 cp .env.example .env

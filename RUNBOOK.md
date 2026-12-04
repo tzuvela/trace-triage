@@ -21,11 +21,11 @@ Cost: everything uses `gpt-4.1-mini`, a small model. A triage experiment with 3 
 ## 1. Install (about 5 minutes)
 
 ```bash
-git clone https://github.com/tzuvela/langgraph-trace-triage
+git clone https://github.com/tzuvela/trace-triage
 ```
 
 ```bash
-cd langgraph-trace-triage
+cd trace-triage
 ```
 
 ```bash

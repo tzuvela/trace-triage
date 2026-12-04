@@ -106,6 +106,8 @@ def run_triage(inputs: dict) -> dict:
         "asked": asked,
         "verification": result["verification"],
         "reply": result["report"],
+        # So an LLM judge set up in the LangSmith UI can check the reply against the evidence.
+        "evidence": "\n".join(f"{e['id']} [{e['kind']}] {e['text']}" for e in result.get("evidence") or []),
     }
 
 

@@ -42,7 +42,7 @@ class ServiceUnavailable(Exception):
 
 
 class OrderService:
-    """A fake order API. `fault` makes it slow, flaky, dead or buggy."""
+    """A fake order API. `fault` makes it slow, flaky, dead or buggy; "slow+flaky" is both."""
 
     def __init__(self, fault: str = "none"):
         self.fault = fault
@@ -50,9 +50,9 @@ class OrderService:
 
     def lookup(self, order_id: str) -> str:
         self.calls += 1
-        if self.fault == "slow":
+        if "slow" in self.fault:
             time.sleep(SLOW_SECONDS)
-        if self.fault == "dead" or (self.fault == "flaky" and self.calls <= 2):
+        if self.fault == "dead" or ("flaky" in self.fault and self.calls <= 2):
             raise ServiceUnavailable("503 Service Unavailable: order service timed out")
         if self.fault == "bug":
             return ORDERS[order_id.upper()]["status"]  # a coding mistake: values are strings

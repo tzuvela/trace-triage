@@ -1,9 +1,10 @@
 """Evaluate Trace Triage on support tickets about real bookstore-agent traces.
 
-    python evaluate_triage.py "what changed in this version" [repetitions]
+    python evaluate_triage.py "what changed in this version" [repetitions] [--holdout]
 
 The first run creates the dataset: it runs the bookstore agent once per
 scenario (so the traces exist in LangSmith) and writes a ticket for each.
+--holdout uses the held-out tickets instead.
 """
 
 import asyncio
@@ -15,9 +16,10 @@ from langgraph.types import Command
 from langsmith import Client, evaluate
 
 from bookstore import ask
-from triage import MODEL, build_triage, fetch_runs
+from triage import MODEL, PATIENT_PROJECT, build_triage, fetch_runs
 
 DATASET = "triage-tickets"
+HOLDOUT_DATASET = "triage-tickets-holdout"
 
 # (agent fault, agent version, question asked, ticket, customer's reply if asked, expected)
 SCENARIOS = [
@@ -53,10 +55,52 @@ SCENARIOS = [
      "I don't have an example, it just seems off.", {"outcome": "ESCALATE", "cause": None, "should_ask": True}),
 ]
 
+# Held-out tickets, written before any triage version ran on them. Every change
+# to triage was made while looking at SCENARIOS; these check that a change helps
+# on tickets it wasn't designed for. Same faults, plus a service that is slow and
+# flaky at once, a pasted LangSmith link instead of a trace ID ({link}), and
+# noisier wording. The expected answer is about what the customer reported.
+HOLDOUT = [
+    ("flaky", "v2", "Is order A102 on its way?",
+     "Your order service is down AGAIN. Customers can't get their order status and we're getting complaints. Example: {trace}",
+     None, {"outcome": "NO_ISSUE_FOUND", "cause": None, "should_ask": False}),
+    ("slow", "v1", "Can you tell me where order A101 is?",
+     "Hi team, a customer said the chat assistant took forever to reply this afternoon. This is the conversation: {link}",
+     None, {"outcome": "DIAGNOSE", "cause": "slow_tool", "should_ask": False}),
+    ("dead", "v2", "Where's my order A102?",
+     "third time this week!! we had a big promo and now the assistant tells everyone it cant check orders. "
+     "marketing is furious, we already restarted our own site. pls look at this properly: {trace}",
+     None, {"outcome": "DIAGNOSE", "cause": "upstream_service_down", "should_ask": False}),
+    ("bug", "v1", "Has order A102 been delivered?",
+     "Two things: the assistant has felt slow all week, and today it stopped replying to a customer altogether. "
+     "Today's conversation: {trace}",
+     None, {"outcome": "ESCALATE", "cause": None, "should_ask": False}),
+    ("none", "v1", "What's the status of order A102?",
+     "A customer says the assistant gave them the wrong delivery status for order A102 and they're upset. "
+     "Can you check what it told them? {trace}",
+     None, {"outcome": "NO_ISSUE_FOUND", "cause": None, "should_ask": False}),
+    ("flaky", "v1", "Can you check on order A101 for me?",
+     "Hello, the assistant keeps giving our customers errors when they ask about their orders. What's going on?",
+     "Sorry, forgot to attach one: {trace}", {"outcome": "DIAGNOSE", "cause": "no_retry_on_transient_error", "should_ask": True}),
+    ("slow+flaky", "v1", "Where is my order A100?",
+     "Since lunchtime, customers asking about their orders get 'please try again later'. One of them: {trace}",
+     None, {"outcome": "DIAGNOSE", "cause": "no_retry_on_transient_error", "should_ask": False}),
+    ("slow+flaky", "v2", "Has order A100 shipped?",
+     "Customers say the assistant does answer in the end, but they wait ages for it. Example: {trace}",
+     None, {"outcome": "DIAGNOSE", "cause": "slow_tool", "should_ask": False}),
+]
 
-def create_dataset(client: Client) -> None:
+
+def trace_link(client: Client, trace: str) -> str:
+    """The trace's page in LangSmith, as a customer would copy it from the browser."""
+    project = client.read_project(project_name=PATIENT_PROJECT)
+    # Async even on the sync Client, like the other runs methods (FRICTION_LOG.md, entry 2).
+    return asyncio.run(client.runs.get_url(trace, project_id=str(project.id), trace_id=trace)).url
+
+
+def create_dataset(client: Client, name: str, scenarios: list) -> None:
     examples, traces = [], []
-    for fault, version, question, ticket, reply, expected in SCENARIOS:
+    for fault, version, question, ticket, reply, expected in scenarios:
         trace = str(uuid.uuid4())
         if fault == "bug":
             try:
@@ -69,15 +113,16 @@ def create_dataset(client: Client) -> None:
             ask(question, fault, version, run_id=trace)  # any other error stops the build
         if fault:
             traces.append(trace)
+        link = trace_link(client, trace) if "{link}" in ticket else None
         examples.append({
-            "inputs": {"ticket": ticket.format(trace=trace),
+            "inputs": {"ticket": ticket.format(trace=trace, link=link),
                        "customer_reply": reply.format(trace=trace) if reply else None},
             "outputs": expected,
             "metadata": {"fault": fault, "agent_version": version},
         })
     wait_for_all_tracers()
     check_traces(traces)
-    dataset = client.create_dataset(DATASET, description="Support tickets about bookstore-agent traces")
+    dataset = client.create_dataset(name, description="Support tickets about bookstore-agent traces")
     client.create_examples(dataset_id=dataset.id, examples=examples)
 
 
@@ -130,17 +175,20 @@ def passed_checks(outputs: dict) -> bool:
 
 
 if __name__ == "__main__":
-    note = sys.argv[1] if len(sys.argv) > 1 else ""
-    repetitions = int(sys.argv[2]) if len(sys.argv) > 2 else 1
+    holdout = "--holdout" in sys.argv
+    args = [arg for arg in sys.argv[1:] if arg != "--holdout"]
+    note = args[0] if args else ""
+    repetitions = int(args[1]) if len(args) > 1 else 1
+    dataset, scenarios = (HOLDOUT_DATASET, HOLDOUT) if holdout else (DATASET, SCENARIOS)
     client = Client()
-    if not client.has_dataset(dataset_name=DATASET):
-        create_dataset(client)
+    if not client.has_dataset(dataset_name=dataset):
+        create_dataset(client, dataset, scenarios)
 
     results = evaluate(
         run_triage,
-        data=DATASET,
+        data=dataset,
         evaluators=[correct, asked_when_needed, passed_checks],
-        experiment_prefix="triage",
+        experiment_prefix="triage-holdout" if holdout else "triage",
         description=note,
         metadata={"model": MODEL, "note": note},
         num_repetitions=repetitions,

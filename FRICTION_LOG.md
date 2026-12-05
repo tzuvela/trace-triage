@@ -45,3 +45,13 @@ Written as I go. Each entry: what I was doing, what happened, what I expected, a
 **Expected:** an edge from `run_tools` to the handler, and from the handler to wherever it can go.
 
 **Suggestion:** draw an implicit edge from the node to its handler, and let `add_node` accept `destinations` for the handler, as it already does for nodes.
+
+## 5. `langsmith investigate` opens with a misleading 403 hint
+
+**Doing:** running `langsmith investigate --project bookstore-agent` with the CLI (v0.7.0) against an EU workspace.
+
+**What happened:** the output opened with *"the API refused this request (HTTP 403) ... Either the key lacks permission for this workspace or action ... or it belongs to another region: EU keys need https://eu.api.smith.langchain.com"*. The full report followed and was correct. Only the optional "Related issues" lookup had failed, near the bottom, as `Related issues · unavailable`.
+
+**Expected:** the hint next to the section that failed, saying which feature was refused (most likely the Issues Board isn't available on this workspace), not a top-line warning that suggests a wrong key or region.
+
+**Suggestion:** attach the hint to the failed section, and distinguish "this feature isn't enabled" from "your key or region is wrong".

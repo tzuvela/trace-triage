@@ -355,7 +355,9 @@ The deterministic parts (`build_evidence`, `check_decision`, `verify`) have test
 
 ### Rebuilding the triage dataset
 
-`triage-tickets` points at real traces in `bookstore-agent`, and LangSmith deletes traces after the workspace's retention period. If the evidence comes back empty, delete the dataset in the LangSmith UI and run `evaluate_triage.py` again: it re-runs the agent for each scenario, checks every trace is readable, then writes a new dataset. Experiments on the old dataset won't be comparable with the new one.
+`triage-tickets` points at real traces in `bookstore-agent`, and LangSmith deletes traces after the workspace's retention period. If the evidence comes back empty, build a **new** dataset: change `DATASET` at the top of `evaluate_triage.py` (for example to `triage-tickets-2`) and run it again. It re-runs the agent for each scenario, checks every trace is readable, then writes the new dataset.
+
+**Don't delete the old dataset:** deleting a dataset deletes its experiments too. Experiments on the new dataset won't be comparable with the old ones.
 
 ### Evaluating from the UI
 
@@ -464,7 +466,7 @@ Check the function signature against the template the evaluator form shows; the 
 | Studio: graph fails to load | Import error in your code | Read the `langgraph dev` terminal output |
 | `langgraph dev` complains about a checkpointer | A graph compiled with its own checkpointer | `studio.py` must use `build_triage(checkpointer=False)` |
 | Deprecation warning about `list_runs` | The old query API | Use `client.runs.query` / `client.traces.list_runs`, which are async |
-| Triage finds no runs for a dataset ticket | The trace has passed the retention period | Rebuild the dataset (section 5) |
+| Triage finds no runs for a dataset ticket | The trace has passed the retention period | Build a new dataset (section 5); don't delete the old one |
 | An evaluation run is slow | Each example calls the model, and slow faults sleep | `max_concurrency=4` is set; be patient |
 
 ---
@@ -518,3 +520,11 @@ The evidence reader works on any LangGraph trace. The playbook would grow from r
 
 **Where does LangSmith Engine stop and this start?**
 Engine watches production traces, groups failures into issues and proposes fixes. Triage starts earlier, from what a customer wrote, and knows when to ask instead of guessing. They'd complement each other: a triage result could link to an Engine issue.
+
+**Doesn't `langsmith investigate` already do this?**
+Partly, and it's worth running alongside. On the `bookstore-agent` project, `langsmith investigate` compared error rate and latency with a baseline and grouped the failed runs by error: the 503 timeouts and the `TypeError` crash, with sample traces. It works across a project, from errors. Triage works on one customer's ticket, from behaviour, and that changes the answer in three of our cases:
+- **A run that retried and recovered** still shows up as 503 failures in `investigate`; triage concludes the customer's conversation was fine ("no issue found").
+- **A slow tool** is not an error, so it isn't one of `investigate`'s findings (it only moves the p99 latency); triage diagnoses it from the tool's own timing.
+- **A vague ticket** has no project or time window to investigate; triage asks the customer for a conversation first.
+
+The natural next step is to use both: `investigate` to see whether a ticket's problem is widespread or new, and triage to explain the customer's own conversation.

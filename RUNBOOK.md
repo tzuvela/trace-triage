@@ -172,6 +172,22 @@ Correct: 28/30. Wrong answers that got past the checks: 0.
 
 Open a link: you're in the experiment view. Tick two experiments and click **Compare** to see them side by side.
 
+**Optional, from the terminal:** the LangSmith CLI compares two experiments metric by metric, with cost and latency, and lists the examples that got worse.
+
+```bash
+uv tool install langchain-langsmith-cli
+```
+
+```bash
+langsmith experiments list --dataset triage-tickets --format pretty
+```
+
+```bash
+langsmith experiments compare <older-experiment> <newer-experiment> --format pretty
+```
+
+The CLI reads `LANGSMITH_API_KEY` and `LANGSMITH_ENDPOINT`, so export them in your shell first (or run `langsmith auth login`). For triage v4 against v5, it reported `correct` 0.90 → 0.93, `passed_checks` 0.80 → 0.90, about $0.014 per 30 runs, and 0 of 10 examples worse.
+
 ## 8. Studio (5 minutes to set up)
 
 ```bash

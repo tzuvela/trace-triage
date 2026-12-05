@@ -365,8 +365,21 @@ Experiments can also be set up and scored from the LangSmith UI, not only from t
 
 1. In LangSmith, open **Datasets & Experiments** → `triage-tickets` → the **Evaluators** tab.
 2. Click **+ Evaluator** → **Create from scratch** → **LLM-as-a-Judge**.
-3. Name it `reply_grounded`. Prompt: *"Ticket: {ticket}. Evidence from the trace: {evidence}. Reply: {reply}. Is every factual claim in the reply supported by the evidence? Identify any unsupported claims, then answer true if all claims are supported, false otherwise."*
-4. Map `ticket` to the example input `ticket`, and `evidence` and `reply` to the run outputs of the same names.
+3. Name it `reply_grounded`, and use this prompt. Note the **double** curly braces: LangSmith's default prompt format (mustache) only treats `{{name}}` as a variable. Single braces are just text, and there's then nothing to map.
+
+   ```
+   Ticket: {{ticket}}
+
+   Evidence from the trace:
+   {{evidence}}
+
+   Reply: {{reply}}
+
+   Is every factual claim in the reply supported by the evidence? Identify any
+   unsupported claims, then answer true if all claims are supported, false otherwise.
+   ```
+
+4. Map the variables: click each one in the prompt and choose its source from the dropdown. `ticket` → the **input** `ticket`; `evidence` → the **output** `evidence`; `reply` → the **output** `reply`. The panel shows a sample run to help; pick one from an experiment run after the `evidence` output was added, or `evidence` won't be in the list.
 5. Save. From now on, the judge scores every new experiment on this dataset automatically.
 6. Run `evaluate_triage.py "UI judge added" 3`, then compare the new experiment with the previous one in the UI.
 

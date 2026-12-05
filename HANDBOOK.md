@@ -142,6 +142,8 @@ The whole state is the message list. `add_messages` is a **reducer**: when a nod
 
 Why the `goto`: an error handler's output does **not** follow the node's normal edge. Without the `goto`, the graph ended and the internal note became the customer's answer (friction log, entry 1).
 
+The split matches LangGraph's fault-tolerance guide: a retry policy for temporary errors, and an error handler that updates state and routes on with `Command` once retries are exhausted.
+
 ### Running it
 
 ```bash
@@ -355,7 +357,7 @@ The deterministic parts (`build_evidence`, `check_decision`, `verify`) have test
 
 ### Rebuilding the triage dataset
 
-`triage-tickets` points at real traces in `bookstore-agent`, and LangSmith deletes traces after the workspace's retention period. If the evidence comes back empty, build a **new** dataset: change `DATASET` at the top of `evaluate_triage.py` (for example to `triage-tickets-2`) and run it again. It re-runs the agent for each scenario, checks every trace is readable, then writes the new dataset.
+`triage-tickets` points at real traces in `bookstore-agent`, and LangSmith deletes traces after their retention period. On LangSmith Cloud that's 14 days for base traces and 180 days for extended ones (extended is the default tier). If the evidence comes back empty, build a **new** dataset: change `DATASET` at the top of `evaluate_triage.py` (for example to `triage-tickets-2`) and run it again. It re-runs the agent for each scenario, checks every trace is readable, then writes the new dataset.
 
 **Don't delete the old dataset:** deleting a dataset deletes its experiments too. Experiments on the new dataset won't be comparable with the old ones.
 
@@ -504,7 +506,7 @@ Check the function signature against the template the evaluator form shows; the 
 | **Evaluator** | Scores one run against its example |
 | **Experiment** | One pass of a target over a dataset, with scores |
 | **Studio** | LangSmith's UI for running and debugging graphs, connected to `langgraph dev` |
-| **Agent Server** | The server that runs graphs over HTTP; `langgraph dev` is its local version |
+| **Agent Server** | LangSmith's runtime that serves graphs over an HTTP API (assistants, threads, runs) with built-in persistence; `langgraph dev` runs an in-memory version for development |
 
 ---
 
@@ -532,7 +534,7 @@ Each run of the target is recorded as a run in the experiment, tied to the datas
 The evidence reader works on any LangGraph trace. The playbook would grow from real tickets, and the dataset would be anonymised past tickets with the resolution as ground truth. A real deployment would also need access control to customers' workspaces.
 
 **Where does LangSmith Engine stop and this start?**
-Engine watches production traces, groups failures into issues and proposes fixes. Triage starts earlier, from what a customer wrote, and knows when to ask instead of guessing. They'd complement each other: a triage result could link to an Engine issue.
+Engine works from production traces and makes recommendations, each with a diagnosis and a proposed fix. Triage starts earlier, from what a customer wrote, and knows when to ask instead of guessing. They'd complement each other: a triage result could point to an Engine recommendation.
 
 **Doesn't `langsmith investigate` already do this?**
 Partly, and it's worth running alongside. On the `bookstore-agent` project, `langsmith investigate` compared error rate and latency with a baseline and grouped the failed runs by error: the 503 timeouts and the `TypeError` crash, with sample traces. It works across a project, from errors. Triage works on one customer's ticket, from behaviour, and that changes the answer in three of our cases:

@@ -43,7 +43,7 @@ How to read 28/30: 28 decisions were right; the other 2 were **safe escalations,
 
 **Known limitation:** attempts are grouped by tool name and argument preview, because a retry repeats the same request. Two genuinely separate requests with identical arguments would count as attempts of one.
 
-**Related LangSmith tools:** LangSmith Engine and the CLI's `langsmith investigate` find and group failures across a whole project. Triage starts from one customer's ticket and judges behaviour, not just errors: a run that retried and recovered still shows 503 errors, but triage concludes the customer's conversation was fine. See HANDBOOK.md, section 9.
+**Related LangSmith tools:** LangSmith Engine makes recommendations from a project's production traces, and the CLI's `langsmith investigate` groups a project's failed runs by error. Triage starts from one customer's ticket and judges behaviour, not just errors: a run that retried and recovered still shows 503 errors, but triage concludes the customer's conversation was fine. See HANDBOOK.md, section 9.
 
 The deterministic parts are covered by 13 tests: `.venv/bin/python -m pytest -q`.
 

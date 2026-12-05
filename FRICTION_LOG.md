@@ -12,7 +12,7 @@ Written as I go. Each entry: what I was doing, what happened, what I expected, a
 
 **Fix that worked:** return `Command(update=..., goto="call_model")` from the handler.
 
-**Suggestion:** say this in the `add_node` docstring (it currently says only "Optional node-level error handler callable for this node"), or warn when a handler returns a plain dict on a node that has outgoing edges.
+**Suggestion:** say this in the `add_node` docstring (it currently says only "Optional node-level error handler callable for this node") and in the fault-tolerance guide, whose examples return `Command(goto=...)` but never say what a plain dict does. Or warn when a handler returns a plain dict on a node that has outgoing edges.
 
 ## 2. Querying runs: the replacement API is async, even on the sync `Client`
 

@@ -55,3 +55,21 @@ Written as I go. Each entry: what I was doing, what happened, what I expected, a
 **Expected:** the hint next to the section that failed, saying which feature was refused (most likely the Issues Board isn't available on this workspace), not a top-line warning that suggests a wrong key or region.
 
 **Suggestion:** attach the hint to the failed section, and distinguish "this feature isn't enabled" from "your key or region is wrong".
+
+## 6. The "Introduction to LangGraph" course setup is behind its own repo, and misses EU users
+
+**Doing:** following the setup page of LangChain Academy's "Introduction to LangGraph" course, with an EU workspace.
+
+**What happened:** the course page differs from the course repo's README, which was updated on 24 November 2026:
+- The page asks for Python "higher than 3.11 but lower than 3.14, specifically 3.11, 3.12, or 3.13", which contradicts itself; the README says "3.11, 3.12, or 3.13".
+- The page links the Studio docs to the old `langchain-ai.github.io/langgraph` site and the LangSmith docs to `docs.smith.langchain.com`; the README already links to `docs.langchain.com`.
+- The page says to create `.env` files "for module 1 to 6", but its loop covers modules 1 to 5.
+
+Both the page and the README:
+- set `LANGSMITH_TRACING_V2=true`. The SDK still accepts it, but the current docs only use `LANGSMITH_TRACING`, so readers meet two names for one setting.
+- tell EU users to set `LANGSMITH_ENDPOINT`, then show only the US Studio link (`smith.langchain.com/studio`). An EU workspace lives on `eu.smith.langchain.com`, so EU users need `langgraph dev --studio-url https://eu.smith.langchain.com`. Neither says so, and the CLI reference lists the flag only with its US default.
+- (Already reported as langchain-academy issue #180: the `.env` loop copies `.env.example`, then overwrites the file with `>`.)
+
+**Expected:** one source of truth for setup, current docs links and variable names, and an EU line for Studio next to the EU line for tracing.
+
+**Suggestion:** generate the course page from the repo README, use `LANGSMITH_TRACING`, and add: "On the EU instance, start Studio with `langgraph dev --studio-url https://eu.smith.langchain.com`."

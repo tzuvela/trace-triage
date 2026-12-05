@@ -106,6 +106,7 @@ def run_triage(inputs: dict) -> dict:
         "cause": result["cause"],
         "asked": asked,
         "verification": result["verification"],
+        "second_try": bool(result.get("objections")),
         "reply": result["report"],
         # So an LLM judge set up in the LangSmith UI can check the reply against the evidence.
         "evidence": "\n".join(f"{e['id']} [{e['kind']}] {e['text']}" for e in result.get("evidence") or []),
@@ -125,8 +126,13 @@ def asked_when_needed(outputs: dict, reference_outputs: dict) -> bool:
 
 
 def passed_checks(outputs: dict) -> bool:
-    """The model's own decision passed verification (no made-up citations or causes)."""
+    """The model's final decision passed verification (no made-up citations or causes)."""
     return not outputs["verification"]
+
+
+def first_try_passed(outputs: dict) -> bool:
+    """The first decision passed verification, without being sent back (comparable to v5's passed_checks)."""
+    return not outputs["second_try"]
 
 
 if __name__ == "__main__":
@@ -139,7 +145,7 @@ if __name__ == "__main__":
     results = evaluate(
         run_triage,
         data=DATASET,
-        evaluators=[correct, asked_when_needed, passed_checks],
+        evaluators=[correct, asked_when_needed, passed_checks, first_try_passed],
         experiment_prefix="triage",
         description=note,
         metadata={"model": MODEL, "note": note},

@@ -53,7 +53,7 @@ Python reads the trace from LangSmith and turns it into numbered evidence. The m
 
 **Known limitation:** attempts are grouped by tool name and argument preview, because a retry repeats the same request. Two genuinely separate requests with identical arguments would count as attempts of one.
 
-**Related LangSmith tools:** LangSmith Engine makes recommendations from a project's production traces, and the CLI's `langsmith investigate` groups a project's failed runs by error. Triage starts from one customer's ticket and judges behaviour, not just errors: a run that retried and recovered still shows 503 errors, but triage concludes the customer's conversation was fine. See HANDBOOK.md, section 9.
+**Related LangSmith tools:** LangSmith Engine reviews an agent environment's traces, including any you flag for it, and recommends fixes to the agent; the CLI's `langsmith investigate` groups a project's failed runs by error. Triage starts from one customer's ticket, which may not name a trace, decides what to tell that customer, and judges behaviour, not just errors: a run that retried and recovered still shows 503 errors, but triage concludes the customer's conversation was fine. See HANDBOOK.md, section 9.
 
 The deterministic parts are covered by 18 tests, including one that runs the whole graph with LangSmith and the model replaced by scripted fakes: `.venv/bin/python -m pytest -q`.
 

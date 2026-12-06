@@ -76,7 +76,7 @@ Both the page and the README:
 
 **Suggestion:** generate the course page from the repo README, use `LANGSMITH_TRACING`, and add: "On the EU instance, start Studio with `langgraph dev --studio-url https://eu.smith.langchain.com`."
 
-## 7. Setting up evaluators in the UI: three errors and defaults that don't say what's wrong
+## 7. Setting up evaluators in the UI: errors and defaults that don't say what's wrong
 
 **Doing:** adding an LLM-as-a-judge evaluator and a code evaluator to the `triage-tickets` dataset in the LangSmith UI (EU, personal workspace, 6 December 2026).
 
@@ -84,9 +84,10 @@ Both the page and the README:
 - **The judge's feedback key defaults to `correctness`.** The editor view shows the key as a label and lets you edit only its description; renaming it meant switching to **Advanced** and editing the JSON schema, where the key is a property name used in two places (`properties` and `required`). A judge about something else entirely would have reported under `correctness`.
 - **Creating the judge failed with `Error Invalid evaluator type: "prompt"`** after its feedback schema had been edited in Advanced. A judge created earlier without that edit had saved, and adding the same JSON to it and saving worked (seen once). The message names an internal type, not what was wrong.
 - **The code evaluator failed to build: `code eval prep box create: http 403`.** New code evaluators are "advanced" (beta) by default, so even a six-line function with no packages, no network and no secrets builds a sandbox first. The build was refused, with no hint why and no way to choose the older evaluator that runs without one.
+- **A judge variable mapped to an output the run doesn't have becomes empty text, silently.** After the target's output was renamed, the judge's `{{reply}}` still pointed at the old key. No error or warning: the judge saw an empty reply, found "no claims to assess", and scored all 30 runs as grounded.
 
-**Workarounds:** rename the key in the JSON schema; create the judge first, then edit its schema; score correctness from the SDK instead of a UI code evaluator.
+**Workarounds:** rename the key in the JSON schema; create the judge first, then edit its schema; score correctness from the SDK instead of a UI code evaluator; tell the judge that an empty reply is false.
 
-**Expected:** a key named after the evaluator (or a prompt to name it) and editable in the editor view; errors that say what to change; and for a code evaluator that needs nothing the sandbox offers, either no sandbox or a fallback to the basic runtime.
+**Expected:** a key named after the evaluator (or a prompt to name it) and editable in the editor view; errors that say what to change; a mapped variable that's missing from the run to fail that evaluation, not render as empty; and for a code evaluator that needs nothing the sandbox offers, either no sandbox or a fallback to the basic runtime.
 
 **Suggestion:** default the feedback key to the evaluator's name; map internal validation errors to the field at fault; when the sandbox can't be created, say why (plan, permission, region) and offer the basic runtime.

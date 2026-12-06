@@ -394,6 +394,8 @@ Experiments can also be set up and scored from the LangSmith UI, not only from t
 3. Name it `reply_grounded`, and use this prompt. Note the **double** curly braces: LangSmith's default prompt format (mustache) only treats `{{name}}` as a variable. Single braces are just text, and there's then nothing to map.
 
    ```
+   You check replies written by a support triage tool. The tool reads the trace of an AI agent's run and replies to a support ticket.
+
    Ticket: {{ticket}}
 
    Evidence from the trace:
@@ -401,16 +403,25 @@ Experiments can also be set up and scored from the LangSmith UI, not only from t
 
    Reply: {{reply}}
 
-   Is every factual claim in the reply supported by the evidence? Identify any
-   unsupported claims, then answer true if all claims are supported, false otherwise.
+   A reply can contain three kinds of statement:
+   1. Facts about the run: timings, statuses, errors, tool calls and their results, how many attempts, what the agent told the customer.
+   2. Conclusions: a diagnosis (such as a named cause), "no issue found", or a recommendation.
+   3. Actions: what happens next, such as an escalation to engineering or a question to the customer.
+
+   Only facts about the run must be supported by the evidence. Do not mark a reply down for its conclusions or actions.
+   Answer true if every fact about the run in the reply is in the evidence or follows directly from it. Answer false if the reply states a fact about the run that the evidence contradicts or does not contain, or if the reply is empty. In your reasoning, quote each unsupported fact.
    ```
 
 4. Map the variables: click each one in the prompt and choose its source from the dropdown. `ticket` → the **input** `ticket`; `evidence` → the **output** `evidence`; `reply` → the **output** `report` (the message that goes out; the same key in SDK and Studio experiments, so one judge scores both). The panel shows a sample run to help; pick one from an experiment run after the `evidence` output was added, or `evidence` won't be in the list.
-5. Under **Feedback Configuration**, rename the key from the default `correctness` to `reply_grounded` and choose **Boolean**. The default name would sit next to the SDK's `correct` and confuse anyone reading the experiment.
+5. Under **Feedback Configuration**, rename the key from the default `correctness` to `reply_grounded` and choose **Boolean**. The default name would sit next to the SDK's `correct` and confuse anyone reading the experiment. The key is a property name in the **Advanced** JSON schema, in `properties` and in `required`; set its description to *"True if every fact about the run in the reply is supported by the evidence. Conclusions and actions don't count. False if the reply is empty."*
 6. Save. From now on, the judge scores every new experiment on this dataset automatically.
 7. Run `evaluate_triage.py "UI judge added" 3`, then compare the new experiment with the previous one in the UI. The judge's scores arrive a minute or two after the run finishes.
 
 The judge needs a model key stored in LangSmith itself (**Settings → Workspace secrets → + Secret → OpenAI**); it can't read your `.env`.
+
+**What the judge found, and how it was checked.** The first version asked *"Is every factual claim in the reply supported by the evidence?"* and scored **0 of 30** replies grounded. Its reasons showed why: it treated a diagnosis ("matches no_retry_on_transient_error"), an action ("escalated to engineering") and a conclusion ("no issue found") as unsupported facts. The question was wrong, not the replies. The prompt above separates facts about the run, which must be in the evidence, from conclusions and actions. With it, the judge scored **26 of 30** (`triage-6c3daf54`). All 4 rejections were read by hand: 2 were right (the reply called it a "LangGraph agent", which the evidence doesn't say, and applied the playbook's 3-second *tool* threshold to the whole run), and 2 were too strict (a causal "which led to" and "the agent gave up", both conclusions). Spot-checked acceptances were right. So the judge agreed with a human reading on 28 of 30. Aligning it properly means labelling more replies by hand and comparing, which is what LangSmith's Align Evals is for.
+
+One more trap, in between: after the SDK output was renamed from `reply` to `report`, the judge's `{{reply}}` still pointed at the old key. Nothing failed. The judge saw an empty reply, found "no claims to assess", and scored all 30 runs as grounded (`triage-5c0e6b0a`). Hence the last rule in the prompt, and friction log entry 7.
 
 The second UI route is Studio's **Run experiment** (section 6, walkthrough 4). What was confusing in this setup is friction log entry 7.
 

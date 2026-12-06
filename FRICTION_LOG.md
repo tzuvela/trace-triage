@@ -20,6 +20,8 @@ Written as I go. Each entry: what I was doing, what happened, what I expected, a
 
 **What happened:** `list_runs()` warns that it is deprecated and will be removed after 31 January 2027, and points to `client.runs.query()`. That method, and `client.traces.list_runs()` which this project uses to read one trace, must be awaited even on the normal `Client`, and return only the fields named in `selects=[...]`.
 
+The same happened later with a trace's link. `get_run_url()` is deprecated in favour of `client.runs.get_url()`, which on the sync `Client` returns a coroutine. Called without `await`, it returns nothing useful, and the only sign is a `RuntimeWarning: coroutine ... was never awaited`. The awaited result is an object; the link is its `.url`.
+
 **Why it matters:** every script that reads traces needs rewriting as async. `asyncio.run()` fails where an event loop is already running (notebooks, the Studio dev server).
 
 **Suggestion:** a sync wrapper on `Client` would remove most of the migration pain.

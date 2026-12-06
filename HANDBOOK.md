@@ -405,8 +405,11 @@ Experiments can also be set up and scored from the LangSmith UI, not only from t
    ```
 
 4. Map the variables: click each one in the prompt and choose its source from the dropdown. `ticket` → the **input** `ticket`; `evidence` → the **output** `evidence`; `reply` → the **output** `reply`. The panel shows a sample run to help; pick one from an experiment run after the `evidence` output was added, or `evidence` won't be in the list.
-5. Save. From now on, the judge scores every new experiment on this dataset automatically.
-6. Run `evaluate_triage.py "UI judge added" 3`, then compare the new experiment with the previous one in the UI.
+5. Under **Feedback Configuration**, rename the key from the default `correctness` to `reply_grounded` and choose **Boolean**. The default name would sit next to the SDK's `correct` and confuse anyone reading the experiment.
+6. Save. From now on, the judge scores every new experiment on this dataset automatically.
+7. Run `evaluate_triage.py "UI judge added" 3`, then compare the new experiment with the previous one in the UI. The judge's scores arrive a minute or two after the run finishes.
+
+The judge needs a model key stored in LangSmith itself (**Settings → Workspace secrets → + Secret → OpenAI**); it can't read your `.env`.
 
 The second UI route is Studio's **Run experiment** (section 6, walkthrough 4). Note anything confusing in the friction log as you go.
 
@@ -479,7 +482,7 @@ With the **`triage`** graph open, click **Run experiment** at the top right, cho
 
 Why the split: the seven tickets in `has_trace` include a trace ID. The other three need a question, and nobody answers it during an experiment, so they would stop at the pause. The extra `customer_reply` input is ignored by the graph (tested against the dev server).
 
-A Studio experiment records the graph's final state as the run's outputs: `outcome`, `cause`, `report`, `evidence`. So to score correctness in the UI, add a **Code** evaluator to the dataset (Evaluators tab, + Evaluator, Code), along these lines:
+A Studio experiment records the graph's final state as the run's outputs: `outcome`, `cause`, `report`, `evidence`. So to score correctness in the UI, add a code evaluator to the dataset (**+ Evaluator** → under **Create from scratch**, **Code Evaluator** → Python), along these lines:
 
 ```python
 def perform_eval(run, example):

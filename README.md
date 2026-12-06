@@ -25,9 +25,9 @@ Repeating the runs also exposed a bug in the evaluator, not the agent: it looked
 
 `triage.py` takes a vague support ticket about the bookstore agent and ends in one of four outcomes: **DIAGNOSE** (a cause from `playbook.py`, citing evidence), **NO_ISSUE_FOUND**, **ASK** (one question to the customer through `interrupt()`, then resume) or **ESCALATE** (a handover packet).
 
-Python reads the trace from LangSmith and turns it into numbered evidence. The model picks the outcome. A deterministic `verify` step escalates any diagnosis whose citations don't establish every fact the playbook requires for that cause.
+Python reads the trace from LangSmith and turns it into numbered evidence. The model picks the outcome. A deterministic `verify` step rejects any diagnosis whose citations don't establish every fact the playbook requires for that cause. A rejected decision goes back to the model once, with the reasons; if the second decision fails too, it is escalated.
 
-`evaluate_triage.py` runs 10 tickets about real traces of the agent. The first three versions were single runs during development; the current version was run three times:
+`evaluate_triage.py` runs 10 tickets about real traces of the agent. The first three versions were single runs during development; later versions were run three times each:
 
 | Version | Correct | Wrong answers that got past the checks |
 |---|---|---|
@@ -35,9 +35,12 @@ Python reads the trace from LangSmith and turns it into numbered evidence. The m
 | v2: temporary errors measured separately | 9/10 | 1 (a recovered run diagnosed as "no retry") |
 | v3: retries classified; a diagnosis must cite every required kind | 9/10 | 0 |
 | v4: evidence from one tool call; escalation packet written in Python; 3 repetitions | 27/30 | 0 |
-| v5 (current): checks for every outcome; every escalation written in Python; trace reads fail closed; 3 repetitions | 28/30 | 0 |
+| v5: checks for every outcome; every escalation written in Python; trace reads fail closed; 3 repetitions | 28/30 | 0 |
+| v6 (current): a rejected decision goes back to the model once, with the checks' reasons; 3 repetitions | 30/30 | 0 |
 
-How to read 28/30: 28 decisions were right; the other 2 were **safe escalations, not correct answers**. Both are the same ticket: the customer says users were told to "try again later", but the trace shows the agent retried and recovered, so the right answer is "no issue found". The model sometimes believes the ticket over the trace and proposes "no retry"; `verify` rejects it, because there is no single failed attempt to cite, and escalates with a packet written in Python. The system favours safety over coverage: a wrong diagnosis never reaches the customer, at the cost of sometimes escalating a ticket it could have closed.
+How to read v5's 28/30: 28 decisions were right; the other 2 were **safe escalations, not correct answers**. Both are the same ticket: the customer says users were told to "try again later", but the trace shows the agent retried and recovered, so the right answer is "no issue found". The model sometimes believes the ticket over the trace and proposes "no retry"; `verify` rejects it, because there is no single failed attempt to cite, and escalated it with a packet written in Python. The system favours safety over coverage: a wrong diagnosis never reaches the customer.
+
+How v6 reaches 30/30: `verify` now sends its objections back to the model once. On that ticket the first decision was "no retry" in all 3 repetitions, and the second was "no issue found". The model's first decision is no better (it passed the checks 0.87 of the time, against 0.90 in v5); the second try is what changed. Every answer that goes out still passes the same checks, so the second try can't let a wrong diagnosis through, and a second failure is escalated as before. It cost 13% more tokens and no extra time. In the LangSmith compare view, only that ticket changed and none got worse. This is 10 tickets, and the change was made after seeing which one failed: it shows the second try works here, not that it generalises.
 
 `verify` checks the structure of every decision: real evidence IDs; for a diagnosis, a playbook cause with all its required facts from one tool call; for "no issue found", no problem in the trace and a cited answer or successful tool result. Every escalation is written by Python. It does not check every sentence of a reply; that is what an LLM judge in the LangSmith UI is for.
 
@@ -45,7 +48,7 @@ How to read 28/30: 28 decisions were right; the other 2 were **safe escalations,
 
 **Related LangSmith tools:** LangSmith Engine makes recommendations from a project's production traces, and the CLI's `langsmith investigate` groups a project's failed runs by error. Triage starts from one customer's ticket and judges behaviour, not just errors: a run that retried and recovered still shows 503 errors, but triage concludes the customer's conversation was fine. See HANDBOOK.md, section 9.
 
-The deterministic parts are covered by 13 tests: `.venv/bin/python -m pytest -q`.
+The deterministic parts are covered by 17 tests, including one that runs the whole graph with LangSmith and the model replaced by scripted fakes: `.venv/bin/python -m pytest -q`.
 
 Try it:
 

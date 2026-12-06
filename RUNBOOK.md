@@ -62,7 +62,7 @@ LANGSMITH_PROJECT=bookstore-agent
 .venv/bin/python -m pytest -q
 ```
 
-**Expect:** `13 passed`. These need no network or keys, so a failure here means an install problem, not a configuration one.
+**Expect:** `17 passed`. These need no network or keys, so a failure here means an install problem, not a configuration one.
 
 ## 4. Break the agent (under a minute)
 
@@ -165,10 +165,10 @@ v1: correct answers by fault        v2: correct answers by fault
 **Expect** one line per ticket, then a total around:
 
 ```
-Correct: 28/30. Wrong answers that got past the checks: 0.
+Correct: 30/30. Wrong answers that got past the checks: 0.
 ```
 
-27 or 29 is normal: the "recovered run" ticket varies between runs. The number that should always be **0** is the second one.
+29 is possible: the "recovered run" ticket usually needs the second try, and a second decision that also fails is escalated. The number that should always be **0** is the second one.
 
 Open a link: you're in the experiment view. Tick two experiments and click **Compare** to see them side by side.
 
@@ -186,7 +186,7 @@ langsmith experiments list --dataset triage-tickets --format pretty
 langsmith experiments compare <older-experiment> <newer-experiment> --format pretty
 ```
 
-The CLI reads `LANGSMITH_API_KEY` and `LANGSMITH_ENDPOINT`, so export them in your shell first (or run `langsmith auth login`). For triage v4 against v5, it reported `correct` 0.90 → 0.93, `passed_checks` 0.80 → 0.90, about $0.014 per 30 runs, and 0 of 10 examples worse.
+The CLI reads `LANGSMITH_API_KEY` and `LANGSMITH_ENDPOINT`, so export them in your shell first (or run `langsmith auth login`). For triage v4 against v5, it reported `correct` 0.90 → 0.93, `passed_checks` 0.80 → 0.90, about $0.014 per 30 runs, and 0 of 10 examples worse. For v5 against v6, the SDK gave `correct` 0.93 → 1.00, `passed_checks` 0.90 → 1.00, `first_try_passed` 0.87, $0.0141 → $0.0160 per 30 runs, and only the recovered-run ticket changed.
 
 ## 8. Studio (5 minutes to set up)
 

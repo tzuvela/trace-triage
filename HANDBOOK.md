@@ -45,9 +45,9 @@ The design principle in one line: **Python measures, the model interprets, Pytho
 |---|---|---|
 | `bookstore.py` | ~160 | Stage 1: the agent graph, the fake order service and its faults, v1 and v2 |
 | `evaluate_agent.py` | ~80 | Builds the `bookstore-under-faults` dataset and runs a Stage 1 experiment |
-| `triage.py` | ~245 | Stage 2: the triage graph, the evidence reader and the checks |
+| `triage.py` | ~325 | Stage 2: the triage graph, the evidence reader and the checks |
 | `playbook.py` | ~40 | The causes triage may diagnose, and the evidence each one needs |
-| `evaluate_triage.py` | ~135 | Builds the `triage-tickets` dataset from real traces and runs a Stage 2 experiment |
+| `evaluate_triage.py` | ~170 | Builds the `triage-tickets` dataset from real traces and runs a Stage 2 experiment |
 | `studio.py`, `langgraph.json` | ~25 | What `langgraph dev` serves to LangSmith Studio |
 | `FRICTION_LOG.md` | | What was confusing, with suggestions for the LangChain team |
 | `RUNBOOK.md` | | Every command to run, in order, with the output to expect |
@@ -171,7 +171,8 @@ flowchart LR
     D -- "ASK, first time" --> A
     D -- "any other outcome" --> V[verify]
     A --> F
-    V --> E([END])
+    V -- "first rejection: decide again, once" --> D
+    V -- "accepted, or escalated" --> E([END])
 ```
 
 Only `decide` calls a model. `find_trace`, `collect_evidence` and `verify` are plain Python, and `ask_customer` pauses for a person.
@@ -185,6 +186,7 @@ class Triage(TypedDict, total=False):
     evidence: list[dict]     # numbered facts from collect_evidence
     decision: dict           # the model's structured answer
     questions_asked: int     # 0 or 1
+    objections: list[str]    # why verify rejected the first decision; decide sees them once
     outcome: str             # the final outcome, after verify
     cause: Optional[str]     # set only when verify accepted a diagnosis
     verification: list[str]  # why verify rejected the decision, if it did
@@ -214,7 +216,7 @@ No field has a reducer, so each node's return value replaces that field.
 
 Each fact keeps the ID of the run it came from, so every claim can be clicked through to LangSmith. Facts about a tool also carry `call`, the tool name and arguments (for example `lookup_order(A100)`), so `verify` can tell which facts belong to the same call. This grouping is a deliberate heuristic: a retry repeats the same request, so attempts with the same tool and arguments are counted together. Its limits: two genuinely separate requests with identical arguments would also be counted as one request's attempts, and a very long argument could be truncated in the preview.
 
-**`decide`** is the only model call. It gets the rules, the playbook, the ticket and the evidence list, and must return a `Decision` (structured output):
+**`decide`** is the only model call. It gets the rules, the playbook, the ticket and the evidence list, and must return a `Decision` (structured output). On a second try it also gets its previous decision and the checks it failed:
 
 ```python
 class Decision(BaseModel):
@@ -233,7 +235,9 @@ class Decision(BaseModel):
 - it diagnoses a cause without citing **every** evidence kind that cause requires, **all from the same tool call**. A 503 on one call plus a single failed attempt on another proves nothing;
 - it says NO_ISSUE_FOUND while the trace shows a problem (`playbook.PROBLEM_KINDS`: a crash, a tool error, an unretried or always-failing call, a slow tool), or without citing the agent's answer or a successful tool result.
 
-The outcome becomes ESCALATE when there are problems, when the model still wants to ASK after one question, or when the model chose ESCALATE itself. **Every escalation report is written by Python**: the failed checks, every piece of evidence with its run ID, and the ticket. If the model chose to escalate, its notes are attached and labelled "not verified". A rejected reply and cause are kept in `decision` for the record, but never shown as the answer. Otherwise `report` is the model's reply, and `cause` is set only for an accepted diagnosis.
+**A rejected decision gets one more try.** The first time `check_decision` finds problems, `verify` sets no outcome; it returns the problems as `objections`, and `after_verify` sends the graph back to `decide`. The model sees its previous decision and why it failed, and decides again from the same evidence. The second decision faces exactly the same checks, so every answer that goes out still passes them: the second try can change which answer is accepted, never weaken the checks. A second decision can't ask the customer (`after_decide` sends it straight to `verify`), and there is no third try.
+
+The outcome becomes ESCALATE when the second decision fails too, when the model still wants to ASK after one question, or when the model chose ESCALATE itself. **Every escalation report is written by Python**: the failed checks of both attempts, every piece of evidence with its run ID, and the ticket. If the model chose to escalate, its notes are attached and labelled "not verified". A rejected reply and cause are kept in `decision` for the record, but never shown as the answer. Otherwise `report` is the model's reply, and `cause` is set only for an accepted diagnosis.
 
 ASK needs no extra check: the edges allow only one question, and if the model gives no question text, `ask_customer` uses a standard one.
 
@@ -319,7 +323,8 @@ The first run creates the dataset; later runs reuse it.
 |---|---|
 | `correct` | Right outcome, and for DIAGNOSE, the right cause |
 | `asked_when_needed` | It asked the customer exactly when the ticket left something out |
-| `passed_checks` | The model's own decision passed `verify`. This separates "the system was right" from "the model was right". |
+| `passed_checks` | The model's final decision passed `verify`. This separates "the system was right" from "the model was right". |
+| `first_try_passed` | The model's first decision passed `verify`, without a second try. Comparable to `passed_checks` in v5 and earlier, before there was a second try. |
 
 ```bash
 .venv/bin/python evaluate_triage.py "what changed in this version" 3   # note, then repetitions
@@ -341,15 +346,18 @@ Each run prints a link. In LangSmith: **Datasets & Experiments** → the dataset
 | Triage v2 | 1 | 9/10; 1 wrong answer got past the checks |
 | Triage v3 | 1 | 9/10; 0 wrong answers got past the checks |
 | Triage v4 | 3 repetitions | 27/30; 0 wrong answers got past the checks |
-| Triage v5 (current) | 3 repetitions | 28/30; 0 wrong answers got past the checks |
+| Triage v5 | 3 repetitions | 28/30; 0 wrong answers got past the checks |
+| Triage v6 (current) | 3 repetitions | 30/30; 0 wrong answers got past the checks |
 
-All with `gpt-4.1-mini`. The two misses are the same ticket, the recovered run, and both were escalated. They count as wrong: the right answer was "no issue found". The system trades some coverage for safety.
+All with `gpt-4.1-mini`. In v5 the two misses were the same ticket, the recovered run, and both were escalated. They counted as wrong: the right answer was "no issue found". v6 sends `verify`'s objections back to the model once: on that ticket the first decision was "no retry" in all 3 repetitions, and the second was "no issue found".
+
+Compared side by side with v5 in LangSmith: `correct` 0.93 → 1.00, `passed_checks` 0.90 → 1.00, but `first_try_passed` 0.87. The model's first decision is no better; the second try made the difference. It cost about 13% more tokens ($0.0141 → $0.0160 for 30 runs) and no extra time. Only the recovered-run ticket changed; none got worse. With 10 tickets, and the change made after seeing which one failed, this shows the second try works here, not that it generalises.
 
 **Evaluators need checking too.** Repeating Stage 1 exposed a false negative: `correct` looked for the word "processing", and a correct answer saying "being processed" failed. It now matches "process". The four stored examples were updated, and LangSmith keeps the earlier dataset version.
 
 ### Tests
 
-The deterministic parts (`build_evidence`, `check_decision`, `verify`) have tests in `tests/test_triage.py`. They use faked runs, so they need no network or model:
+The deterministic parts (`build_evidence`, `check_decision`, `verify` and the routing after it) have 17 tests in `tests/test_triage.py`. They use faked runs, so they need no network or model. One runs the whole graph with LangSmith and the model replaced by scripted fakes: the first decision is rejected, and the test checks that the second prompt contains the reasons:
 
 ```bash
 .venv/bin/python -m pytest -q
@@ -448,7 +456,7 @@ Studio keeps every step of a thread. Next to a node in the thread:
 - **Re-run from here** re-runs the graph from that checkpoint, as a new fork.
 - **Edit node state**, then **Fork**, changes the state at that point and re-runs from there.
 
-A good use: in a finished triage thread, edit the evidence list (delete the `failed_once` fact) and fork from `decide`. Watch `verify` reject a diagnosis that no longer has its evidence. It shows the checks working without changing any code.
+A good use: in a finished triage thread, edit the evidence list (delete the `failed_once` fact) and fork from `decide`. Watch `verify` reject a diagnosis that no longer has its evidence, send the reasons back to `decide`, and check the second decision the same way. It shows the checks working without changing any code.
 
 ### Walkthrough 4: run an experiment from Studio
 

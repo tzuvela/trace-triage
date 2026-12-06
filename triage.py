@@ -1,11 +1,13 @@
 """Trace Triage: turn a vague support ticket into one of four outcomes.
 
     START -> find_trace --(trace ID found)--> collect_evidence -> decide --> verify -> END
-                 |                                                  |
-                 `--(no ID yet)--> ask_customer <--(outcome ASK)----'
-                                        `--> find_trace
+                 |                                                  |   ^      |
+                 `--(no ID yet)--> ask_customer <--(outcome ASK)----'   `------'
+                                        `--> find_trace          (rejected: decide again, once)
 
 Python measures (collect_evidence, verify). The model interprets (decide).
+If verify rejects a decision, the model sees why and decides once more;
+the second decision faces the same checks, or is escalated.
 LangGraph orchestrates, and pauses for the customer with interrupt().
 """
 
@@ -64,6 +66,7 @@ class Triage(TypedDict, total=False):
     questions_asked: int
     outcome: str             # final, after verify
     cause: Optional[str]     # set only when verify accepted a diagnosis
+    objections: list[str]    # why verify rejected the first decision; decide sees them once
     verification: list[str]  # why verify rejected the model's decision, if it did
     report: str              # what goes out: the model's reply, or a packet built in Python
 
@@ -174,10 +177,17 @@ def collect_evidence(state: Triage) -> dict:
 def decide(state: Triage) -> dict:
     evidence = state.get("evidence") or []
     listing = "\n".join(f"{e['id']} [{e['kind']}] {e['text']}" for e in evidence) or "(no trace available)"
+    retry = ""
+    if state.get("objections"):
+        previous = state["decision"]
+        retry = (f"\n\nYour previous decision was {previous['outcome']} {previous['cause'] or ''} citing "
+                 f"{', '.join(previous['evidence']) or 'nothing'}. It failed these checks:\n"
+                 + "\n".join(f"- {p}" for p in state["objections"])
+                 + "\nDecide again from the evidence.")
     llm = init_chat_model(MODEL).with_structured_output(Decision)
     decision = llm.invoke([
         ("system", RULES),
-        ("user", f"Ticket:\n{state['ticket']}\n\nEvidence:\n{listing}"),
+        ("user", f"Ticket:\n{state['ticket']}\n\nEvidence:\n{listing}{retry}"),
     ])
     return {"decision": decision.model_dump()}
 
@@ -218,8 +228,11 @@ def check_decision(decision: dict, evidence: list[dict]) -> list[str]:
 def escalation_packet(state: Triage, problems: list[str]) -> str:
     """Written by Python, never by the model, so a rejected answer can't leak out."""
     lines = ["Escalated to engineering: triage could not confirm a cause."]
+    if state.get("objections"):
+        lines += ["", "The first proposed answer failed these checks:"] + [f"- {p}" for p in state["objections"]]
     if problems:
-        lines += ["", "The proposed answer failed these checks:"] + [f"- {p}" for p in problems]
+        which = "second" if state.get("objections") else "proposed"
+        lines += ["", f"The {which} answer failed these checks:"] + [f"- {p}" for p in problems]
     if state["decision"]["outcome"] == "ASK":
         lines += ["", f"Still missing after one question: {state['decision']['question']}"]
     if state["decision"]["outcome"] == "ESCALATE" and not problems:
@@ -233,9 +246,12 @@ def escalation_packet(state: Triage, problems: list[str]) -> str:
 
 
 def verify(state: Triage) -> dict:
-    """Deterministic checks. A decision that fails them is escalated with a packet written here."""
+    """Deterministic checks. A decision that fails them goes back to decide once, with the reasons;
+    if the second decision fails too, it is escalated with a packet written here."""
     decision = state["decision"]
     problems = check_decision(decision, state.get("evidence") or [])
+    if problems and not state.get("objections"):
+        return {"objections": problems}  # one more decision, with the reasons; no outcome yet
     # Every escalation is written by Python. ASK here means we already asked once.
     if problems or decision["outcome"] in ("ASK", "ESCALATE"):
         return {"outcome": "ESCALATE", "cause": None, "verification": problems,
@@ -254,7 +270,14 @@ def after_find_trace(state: Triage) -> str:
 
 def after_decide(state: Triage) -> str:
     asked = state.get("questions_asked", 0)
-    return "ask_customer" if state["decision"]["outcome"] == "ASK" and not asked else "verify"
+    # A second decision works from the same evidence: it can't open a conversation with the customer.
+    if state["decision"]["outcome"] == "ASK" and not asked and not state.get("objections"):
+        return "ask_customer"
+    return "verify"
+
+
+def after_verify(state: Triage) -> str:
+    return END if state.get("outcome") else "decide"
 
 
 def build_triage(checkpointer=True):
@@ -271,7 +294,7 @@ def build_triage(checkpointer=True):
     graph.add_edge("collect_evidence", "decide")
     graph.add_conditional_edges("decide", after_decide, ["ask_customer", "verify"])
     graph.add_edge("ask_customer", "find_trace")
-    graph.add_edge("verify", END)
+    graph.add_conditional_edges("verify", after_verify, ["decide", END])
     # The checkpointer saves state at each step, which is what lets interrupt() pause and resume.
     return graph.compile(checkpointer=InMemorySaver() if checkpointer else None)
 

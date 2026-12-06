@@ -49,13 +49,23 @@ Python reads the trace from LangSmith and turns it into numbered evidence. The m
 
 **What the held-out tickets found.** A bug in both versions: a ticket pasting a LangSmith trace link gave `find_trace` the organisation ID, the first ID in the link, so triage found no evidence and escalated. It now takes the ID after `/trace/`, and that ticket no longer counts as unseen. The summary also counted escalations the model chose itself as "wrong answers past the checks" (3 for v5 and v6); it now counts only answers that reach the customer, which changes no development result. And one expected answer was wrong: the model had retried once by itself, so every attempt failed. It was corrected from the recorded trace before any triage run.
 
-`verify` checks the structure of every decision: real evidence IDs; for a diagnosis, a playbook cause with all its required facts from one tool call; for "no issue found", no problem in the trace and a cited answer or successful tool result. Every escalation is written by Python. It does not check every sentence of a reply. That is the job of `reply_grounded`, an LLM judge set up in the LangSmith UI, which scores every new experiment on `triage-tickets`. It found 26 of 30 replies grounded; reading its 4 rejections by hand, 2 were right (details not in the evidence) and 2 too strict. Its first version found 0 of 30, because it counted diagnoses and escalations as unsupported facts: the judge needed fixing, not the replies. Its most frequent real catch was "the customer's LangGraph agent", a phrase from triage's own instructions leaking into replies. An experiment started from Studio, on the 7 tickets with a trace, got 7/7 and then 6/7 right; there the judge first misread the raw state's run IDs as other conversations, and one sentence in its prompt fixed that (HANDBOOK, sections 5 and 6).
+`verify` checks the structure of every decision: real evidence IDs; for a diagnosis, a playbook cause with all its required facts from one tool call; for "no issue found", no problem in the trace and a cited answer or successful tool result. Every escalation is written by Python. It does not check every sentence of a reply. That is the job of `reply_grounded`, an LLM judge set up in the LangSmith UI, which scores every new experiment on `triage-tickets`. It found 26 of 30 replies grounded; reading its 4 rejections by hand, 2 were right (details not in the evidence) and 2 too strict. Its first version found 0 of 30, because it counted diagnoses and escalations as unsupported facts: the judge needed fixing, not the replies. Its most frequent real catch was "the customer's LangGraph agent", a phrase from triage's own instructions leaking into replies. An experiment started from Studio, on the 7 tickets with a trace, got 7/7 and then 6/7 right; there the judge first misread the raw state's run IDs as other conversations, and one sentence in its prompt fixed that. The judge's prompt and setup are in `RUNBOOK.md`, step 9.
 
 **Known limitation:** attempts are grouped by tool name and argument preview, because a retry repeats the same request. Two genuinely separate requests with identical arguments would count as attempts of one.
 
-**Related LangSmith tools:** LangSmith Engine reviews an agent environment's traces, including any you flag for it, and recommends fixes to the agent; the CLI's `langsmith investigate` groups a project's failed runs by error. Triage starts from one customer's ticket, which may not name a trace, decides what to tell that customer, and judges behaviour, not just errors: a run that retried and recovered still shows 503 errors, but triage concludes the customer's conversation was fine. See HANDBOOK.md, section 9.
+**Related LangSmith tools:** LangSmith Engine reviews an agent environment's traces, including any you flag for it, and recommends fixes to the agent; the CLI's `langsmith investigate` groups a project's failed runs by error. Triage starts from one customer's ticket, which may not name a trace, decides what to tell that customer, and judges behaviour, not just errors: a run that retried and recovered still shows 503 errors, but triage concludes the customer's conversation was fine.
 
 The deterministic parts are covered by 18 tests, including one that runs the whole graph with LangSmith and the model replaced by scripted fakes: `.venv/bin/python -m pytest -q`.
+
+## Design notes
+
+- **Python measures, the model interprets, Python checks.** The triage graph is `find_trace` → `collect_evidence` → `decide` → `verify`, with `ask_customer` when there's no trace and one loop back from `verify` to `decide`. Only `decide` calls a model, with structured output. `find_trace` is a regular expression, `collect_evidence` turns the trace's runs into numbered facts, and `verify` is deterministic. Every escalation is written by Python, so a rejected answer can't reach the customer.
+- **Why a model at all?** For a clean fault signature, a threshold would do. The model earns its place reading a vague ticket, deciding when to ask, and writing the reply.
+- **Bounded loops.** At most one question to the customer (`interrupt()`, resumed with `Command(resume=...)`) and one second try after a rejection. On resume, a node runs again from the top, so `ask_customer` does nothing before its `interrupt()`.
+- **Retries belong in the graph.** In the agent, a `RetryPolicy` on the tools node handles temporary errors (up to 3 attempts, the first included), so the model only hears about errors it can act on. The error handler returns `Command(goto="call_model")`, because a handler's update doesn't follow the node's edges (friction log, entry 1).
+- **Fail closed on traces.** A fresh trace can arrive in pieces, so `fetch_runs` reads until the root run is there, every run has finished and two reads agree. If that never happens, there is no evidence, and `verify` won't accept a diagnosis or "no issue found" without it.
+- **The playbook is data.** `playbook.py` lists each cause and the evidence it needs; adding a cause doesn't touch the prompt.
+- **Checkpointer.** The scripts use `InMemorySaver`; under `langgraph dev` the server brings its own, which is why `studio.py` compiles triage without one.
 
 Try it:
 
@@ -73,6 +83,6 @@ cp .env.example .env   # add your keys
 .venv/bin/python evaluate_triage.py "what changed"
 ```
 
-**To run it, follow `RUNBOOK.md`.** For how everything works, read `HANDBOOK.md`.
+**To run it, follow `RUNBOOK.md`.**
 
 `FRICTION_LOG.md` collects what was confusing along the way.

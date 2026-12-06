@@ -1,6 +1,6 @@
 # Runbook
 
-How to install and run everything, in order. For how it works, see `HANDBOOK.md`.
+How to install and run everything, in order. For what it does and why, see the README.
 
 Tested on 3–6 December 2026 with the versions listed in the README. Model answers vary a little between runs, so expect the same kind of output rather than identical text.
 
@@ -150,7 +150,7 @@ langsmith experiments compare <older-experiment> <newer-experiment> --format pre
 .venv/bin/langgraph dev --studio-url https://eu.smith.langchain.com
 ```
 
-(Leave out `--studio-url` on a US workspace.) Open the **Studio UI** link it prints. There are three graphs, `bookstore_v1`, `bookstore_v2` and `triage`, and `HANDBOOK.md`, section 6, walks through them. A quick check:
+(Leave out `--studio-url` on a US workspace.) Open the **Studio UI** link it prints. There are three graphs: `bookstore_v1`, `bookstore_v2` and `triage`. A quick check:
 
 - `bookstore_v1`: send `Where is my order A100?`. `run_tools` gets the 503, and the answer says to try again later.
 - `triage`: give it a ticket without a trace ID. It stops at `ask_customer`; reply with a trace ID, and it finishes with an outcome and a `report`.
@@ -161,13 +161,38 @@ Stop the server with Ctrl+C.
 
 ## 9. Evaluating from the UI
 
-The details are in `HANDBOOK.md`, section 5 ("Evaluating from the UI") and section 6, walkthrough 4. In short:
+`verify` checks the structure of a decision, not whether the reply invents facts, so I added an LLM judge in the LangSmith UI:
 
-1. In the LangSmith UI, add the `reply_grounded` LLM judge to the `triage-tickets` dataset. It needs an OpenAI key under **Settings → Workspace secrets**.
-2. Run `evaluate_triage.py` again. The judge's scores appear in the experiment a minute or two after it finishes.
-3. In Studio, run the `triage` graph as an experiment on the `has_trace` split. The judge scores that one too.
+1. Add an OpenAI key under **Settings → Workspace secrets**. The judge runs inside LangSmith, so it can't read `.env`.
+2. Open **Datasets & Experiments** → `triage-tickets` → **Evaluators** → **+ Evaluator** → **LLM-as-a-Judge**. Name it `reply_grounded` and use this prompt (double braces mark variables):
 
-I also tried a UI code evaluator for correctness, but its sandbox build failed with HTTP 403 on my workspace (`FRICTION_LOG.md`, entry 7), so correctness comes from the SDK experiments.
+```
+You check replies written by a support triage tool. The tool reads the trace of an AI agent's run and replies to a support ticket.
+
+Ticket: {{ticket}}
+
+Evidence from the trace:
+{{evidence}}
+
+Every fact in the evidence comes from the trace of the ticket's conversation. If a fact shows a run_id, that is the ID of one step inside that trace (a model call or a tool call), not a different conversation.
+
+Reply: {{reply}}
+
+A reply can contain three kinds of statement:
+1. Facts about the run: timings, statuses, errors, tool calls and their results, how many attempts, what the agent told the customer.
+2. Conclusions: a diagnosis (such as a named cause), "no issue found", or a recommendation.
+3. Actions: what happens next, such as an escalation to engineering or a question to the customer.
+
+Only facts about the run must be supported by the evidence. Do not mark a reply down for its conclusions or actions.
+Answer true if every fact about the run in the reply is in the evidence or follows directly from it. Answer false if the reply states a fact about the run that the evidence contradicts or does not contain, or if the reply is empty. In your reasoning, quote each unsupported fact.
+```
+
+3. Map the variables: `ticket` to the input `ticket`, `evidence` to the output `evidence`, `reply` to the output `report`. The dropdown only offers keys from the sample run on the right, so pick a sample from a recent experiment.
+4. Under **Feedback Configuration** → **Advanced**, rename the key from the default `correctness` to `reply_grounded` (it appears under `properties` and in `required`) and keep it Boolean.
+5. Save, and run `evaluate_triage.py` again. The judge's scores appear in the experiment a minute or two after it finishes.
+6. In Studio, click **Run experiment** on the `triage` graph, with `triage-tickets` and the split `has_trace` (the seven tickets that include a trace, so nobody has to answer a question mid-run). The judge scores that experiment too.
+
+I also tried a UI code evaluator for correctness, but its sandbox build failed with HTTP 403 on my workspace (`FRICTION_LOG.md`, entry 7), so correctness comes from the SDK experiments. What the judge found is in the README.
 
 ## If something goes wrong
 
@@ -176,6 +201,6 @@ I also tried a UI code evaluator for correctness, but its sandbox build failed w
 | No traces appear | Check `LANGSMITH_ENDPOINT` and `LANGSMITH_TRACING=true` in `.env` |
 | `401` or `403` from LangSmith | Wrong key, or a key for the other region |
 | `401` from OpenAI | Check `OPENAI_API_KEY` |
-| Triage escalates with no evidence | The trace ID is mistyped, in another project, or older than the retention period |
+| Triage escalates with no evidence | The trace ID is mistyped, in another project, or older than the retention period. To rebuild a dataset, change `DATASET` (or `HOLDOUT_DATASET`) at the top of `evaluate_triage.py` and run it again. Don't delete the old one: its experiments go with it |
 | Studio can't connect | See the end of step 8 |
 | An evaluation is slow | Normal: the `slow` fault sleeps 4 seconds per call |

@@ -215,7 +215,7 @@ In Studio you'll see three graphs: `bookstore_v1`, `bookstore_v2` and `triage`. 
 - **`bookstore_v1`:** add the human message `Where is my order A100?` and **Submit**. Expect the 503 in `run_tools` and a "try again later" answer.
 - **`triage`:** set `ticket` to a ticket without a trace ID and **Submit**. Expect it to stop at `ask_customer` with the question. Reply with a trace ID and resume. Expect it to finish with an outcome, and `report` in the final state.
 
-If Studio says "Failed to load assistants", you're probably in Safari or Brave: use Chrome, or run `langgraph dev --tunnel`.
+If Studio says "Failed to load assistants" or "Failed to initialize Studio", the browser is blocking the site from reaching `localhost`. In Brave, turn Shields off **and** allow the site to "access other apps and services on this device" (**Apps on device** in the site settings), then reload. Otherwise use Chrome, or run `langgraph dev --tunnel`.
 
 Stop the server with Ctrl+C.
 
@@ -237,5 +237,5 @@ A code evaluator added in the UI would score correctness there as well; on this 
 | `401` or `403` from LangSmith | Wrong key, or a key for another region |
 | `401` from OpenAI | Check `OPENAI_API_KEY` |
 | Triage escalates with no evidence | Trace ID mistyped, in another project, or older than the retention period |
-| Studio can't connect | Use Chrome, or `langgraph dev --tunnel` |
+| Studio can't connect | Allow the Studio site to "access other apps and services on this device" (**Apps on device** in the site settings) and reload; or use Chrome; or `langgraph dev --tunnel` |
 | A slow evaluation | Normal: the `slow` fault sleeps 4 seconds per call |

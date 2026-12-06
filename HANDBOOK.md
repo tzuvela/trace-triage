@@ -459,7 +459,7 @@ Studio is LangSmith's UI for LangGraph graphs. It draws the graph, runs it, show
 
 Open the **Studio UI** link. If port 2024 is busy, the server picks another and the link changes, so always use the link it prints. The server reloads when you change the code. Stop it with Ctrl+C.
 
-**Browser:** use Chrome or another Chromium browser. Safari, and Brave with Shields on, block a website from talking to `localhost`; Studio then shows "Failed to load assistants". The fix is `langgraph dev --tunnel`, then **Connect to a local server** in Studio with the tunnel URL.
+**Browser:** use Chrome or another Chromium browser. Safari, and Brave with Shields on, block a website from talking to `localhost`; Studio then shows "Failed to load assistants" or "Failed to initialize Studio". Brave also needs the site's permission to "access other apps and services on this device" (**Apps on device** in its site settings), even with Shields off (friction log, entry 8). The fallback is `langgraph dev --tunnel`, then **Connect to a local server** in Studio with the tunnel URL.
 
 ### Walkthrough 1: break the agent and watch it fail
 
@@ -517,7 +517,7 @@ Check the function signature against the template the evaluator form shows; the 
 |---|---|---|
 | No traces in LangSmith | Wrong region, or tracing off | Check `LANGSMITH_ENDPOINT=https://eu.api.smith.langchain.com` and `LANGSMITH_TRACING=true` |
 | Triage says the trace has no runs | Trace still arriving, or it's in a different project | Wait a few seconds and retry; triage reads `bookstore-agent` |
-| Studio: "Failed to load assistants" | Browser blocks `localhost` | Use Chrome, or `langgraph dev --tunnel` |
+| Studio: "Failed to load assistants" or "Failed to initialize Studio" | Browser blocks `localhost` | Allow **Apps on device** for the site (Brave), or use Chrome, or `langgraph dev --tunnel` |
 | Studio: graph fails to load | Import error in your code | Read the `langgraph dev` terminal output |
 | `langgraph dev` complains about a checkpointer | A graph compiled with its own checkpointer | `studio.py` must use `build_triage(checkpointer=False)` |
 | Deprecation warning about `list_runs` | The old query API | Use `client.runs.query` / `client.traces.list_runs`, which are async |

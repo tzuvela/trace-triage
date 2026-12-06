@@ -91,3 +91,13 @@ Both the page and the README:
 **Expected:** a key named after the evaluator (or a prompt to name it) and editable in the editor view; errors that say what to change; a mapped variable that's missing from the run to fail that evaluation, not render as empty; and for a code evaluator that needs nothing the sandbox offers, either no sandbox or a fallback to the basic runtime.
 
 **Suggestion:** default the feedback key to the evaluator's name; map internal validation errors to the field at fault; when the sandbox can't be created, say why (plan, permission, region) and offer the basic runtime.
+
+## 8. Studio's connection error blames Brave Shields, not the site permission that was blocking it
+
+**Doing:** opening Studio on the EU instance against `langgraph dev` (127.0.0.1:2024, running in WSL2), in Brave on Windows, 6 December 2026.
+
+**What happened:** *"Failed to initialize Studio. Please verify if the API server is running or accessible from the browser"*, with a banner: *"Using Brave? Brave blocks access to localhost via http protocol when Brave Shields are up. Please disable Brave Shields to continue or relaunch the server with --tunnel flag."* Shields were already down. What blocked it was a site permission: Brave asks before a site may *"access other apps and services on this device"* (**Apps on device** in the site's settings). Allowing it for `eu.smith.langchain.com` and reloading fixed it. I may have dismissed or blocked that prompt earlier; either way, the error page doesn't mention it.
+
+**Expected:** the error to name the site permission as well as Shields, and say where to allow it.
+
+**Suggestion:** add one line to the banner: "If Shields are already off, allow this site to access apps on this device (site settings), then reload." Keep `--tunnel` as the fallback.

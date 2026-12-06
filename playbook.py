@@ -5,14 +5,15 @@ cited for it. A support engineer extends this file, not the prompt.
 
 Evidence kinds come from `build_evidence` in triage.py:
 run_summary, run_crashed, tool_result, tool_error, tool_error_transient, tool_slow,
-tool_attempts, failed_once, failed_every_attempt, recovered_after_retry, final_answer
+tool_attempts, failed_once, failed_every_attempt, recovered_after_retry, final_answer;
+and from `collect_evidence`, when LangSmith can't be read: trace_unreadable
 """
 
 SLOW_TOOL_SECONDS = 3
 
 # Evidence kinds that mean something went wrong. "No issue found" can't be
 # claimed while the trace shows any of them.
-PROBLEM_KINDS = {"run_crashed", "tool_error", "failed_once", "failed_every_attempt", "tool_slow"}
+PROBLEM_KINDS = {"run_crashed", "tool_error", "failed_once", "failed_every_attempt", "tool_slow", "trace_unreadable"}
 
 PLAYBOOK = {
     "no_retry_on_transient_error": {

@@ -201,3 +201,13 @@ def test_a_pasted_langsmith_link_gives_the_trace_id_not_the_organisation_id():
     assert find_trace({"ticket": old_style})["trace_id"] == trace
     assert find_trace({"ticket": f"Example: {trace}"})["trace_id"] == trace
     assert find_trace({"ticket": "No example, sorry."})["trace_id"] is None
+
+
+def test_a_failed_trace_read_becomes_evidence_and_escalates(monkeypatch):
+    async def refused(trace_id):
+        raise PermissionError("403 Forbidden")
+    monkeypatch.setattr(triage, "fetch_runs", refused)
+    evidence = triage.collect_evidence({"trace_id": TRACE})["evidence"]
+    assert kinds(evidence) == ["trace_unreadable"] and "PermissionError: 403 Forbidden" in evidence[0]["text"]
+    result = verify_twice(state(evidence, outcome="NO_ISSUE_FOUND", cause=None, cited=["E1"]))
+    assert result["outcome"] == "ESCALATE" and "PermissionError" in result["report"]

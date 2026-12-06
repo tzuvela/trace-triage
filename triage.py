@@ -177,6 +177,10 @@ def collect_evidence(state: Triage) -> dict:
         runs = asyncio.run(fetch_runs(state["trace_id"]))
     except TimeoutError:
         return {"evidence": []}  # nothing to stand on: verify will not let a diagnosis through
+    except Exception as error:  # a wrong key, region or project, or the network: record why, don't guess
+        reason = f"LangSmith could not be read: {type(error).__name__}: {str(error)[:200]}"
+        return {"evidence": [{"id": "E1", "kind": "trace_unreadable", "call": None,
+                              "run_id": state["trace_id"], "text": reason}]}
     return {"evidence": build_evidence(runs)}
 
 

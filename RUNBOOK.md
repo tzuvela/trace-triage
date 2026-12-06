@@ -46,7 +46,7 @@ On an EU workspace the endpoint line matters: without it, traces go to the US re
 .venv/bin/python -m pytest -q
 ```
 
-All 18 should pass. They need no keys or network, so a failure here is an install problem.
+All 19 should pass. They need no keys or network, so a failure here is an install problem.
 
 ## 4. Break the agent
 
@@ -202,5 +202,6 @@ I also tried a UI code evaluator for correctness, but its sandbox build failed w
 | `401` or `403` from LangSmith | Wrong key, or a key for the other region |
 | `401` from OpenAI | Check `OPENAI_API_KEY` |
 | Triage escalates with no evidence | The trace ID is mistyped, in another project, or older than the retention period. To rebuild a dataset, change `DATASET` (or `HOLDOUT_DATASET`) at the top of `evaluate_triage.py` and run it again. Don't delete the old one: its experiments go with it |
+| Triage escalates with "LangSmith could not be read" | Check the key and region in `.env`, and that the `bookstore-agent` project exists: run step 4 first |
 | Studio can't connect | See the end of step 8 |
 | An evaluation is slow | Normal: the `slow` fault sleeps 4 seconds per call |

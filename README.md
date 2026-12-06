@@ -53,7 +53,7 @@ Python reads the trace from LangSmith and turns it into numbered evidence. The m
 
 **Related LangSmith tools:** LangSmith Engine reviews an agent environment's traces, including any you flag for it, and recommends fixes to the agent; the CLI's `langsmith investigate` groups a project's failed runs by error. Triage starts from one customer's ticket, which may not name a trace, decides what to tell that customer, and judges behaviour, not just errors: a run that retried and recovered still shows 503 errors, but triage concludes the customer's conversation was fine.
 
-The deterministic parts are covered by 18 tests, including one that runs the whole graph with LangSmith and the model replaced by scripted fakes: `.venv/bin/python -m pytest -q`.
+The deterministic parts are covered by 19 tests, including one that runs the whole graph with LangSmith and the model replaced by scripted fakes: `.venv/bin/python -m pytest -q`.
 
 ## Design notes
 
@@ -61,7 +61,7 @@ The deterministic parts are covered by 18 tests, including one that runs the who
 - **Why a model at all?** For a clean fault signature, a threshold would do. The model earns its place reading a vague ticket, deciding when to ask, and writing the reply.
 - **Bounded loops.** At most one question to the customer (`interrupt()`, resumed with `Command(resume=...)`) and one second try after a rejection. On resume, a node runs again from the top, so `ask_customer` does nothing before its `interrupt()`.
 - **Retries belong in the graph.** In the agent, a `RetryPolicy` on the tools node handles temporary errors (up to 3 attempts, the first included), so the model only hears about errors it can act on. The error handler returns `Command(goto="call_model")`, because a handler's update doesn't follow the node's edges (friction log, entry 1).
-- **Fail closed on traces.** A fresh trace can arrive in pieces, so `fetch_runs` reads until the root run is there, every run has finished and two reads agree. If that never happens, there is no evidence, and `verify` won't accept a diagnosis or "no issue found" without it.
+- **Fail closed on traces.** A fresh trace can arrive in pieces, so `fetch_runs` reads until the root run is there, every run has finished and two reads agree. If that never happens, there is no evidence, and `verify` won't accept a diagnosis or "no issue found" without it. If LangSmith can't be read at all (a wrong key, region or project, or the network), the reason becomes the evidence, and triage escalates with it instead of crashing.
 - **The playbook is data.** `playbook.py` lists each cause and the evidence it needs; adding a cause doesn't touch the prompt.
 - **Checkpointer.** The scripts use `InMemorySaver`; under `langgraph dev` the server brings its own, which is why `studio.py` compiles triage without one.
 

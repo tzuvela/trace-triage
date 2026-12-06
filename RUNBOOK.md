@@ -1,50 +1,34 @@
-# Runbook: run everything on your machine
+# Runbook
 
-Follow the steps in order. Each step says what to run, what you should see, and roughly how long it takes. For *why* things work the way they do, see `HANDBOOK.md`.
+How to install and run everything, in order. For how it works, see `HANDBOOK.md`.
 
-Everything here was run in a cloud copy of this repo on 3–6 December 2026. Model answers vary a little from run to run, so expect the same *kind* of output, not identical words.
+Tested on 3–6 December 2026 with the versions listed in the README. Model answers vary a little between runs, so expect the same kind of output rather than identical text.
 
----
+## 0. What you need
 
-## 0. Before you start
-
-You need:
-- Python 3.11 or later, tested with 3.13 (`python3 --version`)
+- Python 3.11 or later (I used 3.13)
 - An OpenAI API key
-- A LangSmith API key for your **EU** workspace
+- A LangSmith API key. I used an EU workspace; for a US one, leave out the `LANGSMITH_ENDPOINT` line below.
 - Chrome or another Chromium browser, for Studio
 
-Cost: everything uses `gpt-4.1-mini`, a small model. A triage experiment with 3 repetitions makes about 30 model calls, and a Stage 1 experiment about 90 short ones. Check your OpenAI usage page after the first experiment if you want a precise figure.
+Everything uses `gpt-4.1-mini`, so it's cheap: a triage experiment with 3 repetitions is about 30 model calls, a Stage 1 experiment about 90 short ones.
 
----
-
-## 1. Install (about 5 minutes)
+## 1. Install
 
 ```bash
 git clone https://github.com/tzuvela/trace-triage
-```
-
-```bash
 cd trace-triage
-```
-
-```bash
 python3 -m venv .venv
-```
-
-```bash
 .venv/bin/pip install -r requirements.txt
 ```
 
-**Expect:** pip finishes without errors.
-
-## 2. Configure (2 minutes)
+## 2. Configure
 
 ```bash
 cp .env.example .env
 ```
 
-Open `.env` and fill in:
+Then fill in `.env`:
 
 ```
 OPENAI_API_KEY=sk-...
@@ -54,61 +38,53 @@ LANGSMITH_TRACING=true
 LANGSMITH_PROJECT=bookstore-agent
 ```
 
-**The endpoint line matters.** Without it, traces go to the US region and nothing shows up in your workspace.
+On an EU workspace the endpoint line matters: without it, traces go to the US region and you won't see them.
 
-## 3. Run the tests (seconds)
+## 3. Tests
 
 ```bash
 .venv/bin/python -m pytest -q
 ```
 
-**Expect:** `18 passed`. These need no network or keys, so a failure here means an install problem, not a configuration one.
+All 18 should pass. They need no keys or network, so a failure here is an install problem.
 
-## 4. Break the agent (under a minute)
+## 4. Break the agent
 
 ```bash
 .venv/bin/python bookstore.py flaky v1
 ```
-
-**Expect** something like:
 
 ```
 [v1, fault=flaky] 2.7s, 2 model turns
 I'm having trouble accessing the order details for order A100 right now due to a service issue. Could you please try again a little later?
 ```
 
-That's the bug: one 503, and the model gives up. Now the fixed version:
+That's the bug: one 503, and the model gives up. The fixed version retries inside the graph and answers:
 
 ```bash
 .venv/bin/python bookstore.py flaky v2
 ```
-
-**Expect** the real answer, about 4 seconds:
 
 ```
 [v2, fault=flaky] 3.9s, 2 model turns
 Your order A100 has been shipped with UPS and is expected to arrive on December 4th. ...
 ```
 
-Other faults to try: `none`, `slow` (4-second tool), `dead` (always fails), `bug` (crashes with a `TypeError`; the traceback is expected).
+The other faults: `none`, `slow` (a 4-second tool), `dead` (always fails), `bug` (a `TypeError`; the traceback is expected) and `slow+flaky`.
 
-## 5. Look at the traces (2 minutes)
+## 5. Look at the trace
 
-Open LangSmith → **Tracing** → project **`bookstore-agent`**. Open the newest `bookstore-agent` trace.
+In LangSmith, open the `bookstore-agent` project and the newest trace. For v1 you'll see `call_model` → `run_tools` → `lookup_order` (red, with the 503) → `call_model`. For v2, `run_tools` and `lookup_order` appear three times: two failures, then a success.
 
-**Expect** a tree: `call_model` → `ChatOpenAI` → `run_tools` → `lookup_order` (red, with the 503 error) → `call_model` → `ChatOpenAI`. In the v2 trace you'll see `run_tools` and `lookup_order` three times: two failures, then a success.
+Copy the v1 trace's link, or just its ID (in the URL, after `/trace/`), for the next step. Triage accepts either.
 
-**Copy the link** of the v1 trace from the browser, or just its trace ID (in the URL, after `/trace/`). You need it next: triage accepts either.
-
-## 6. Triage a ticket (under a minute each)
-
-With a trace ID:
+## 6. Triage a ticket
 
 ```bash
 .venv/bin/python triage.py "Customers keep being told to try again later. Example: <trace link or ID>"
 ```
 
-**Expect** (after about 10 seconds while it reads the trace):
+After about 10 seconds (it waits until the trace is complete in LangSmith):
 
 ```
 Outcome: DIAGNOSE (no_retry_on_transient_error)
@@ -117,38 +93,31 @@ Cited: E2, E3
 <a short explanation recommending retries for temporary errors>
 ```
 
-Without a trace ID:
+Without a trace ID, it asks once:
 
 ```bash
 .venv/bin/python triage.py "Our assistant is broken, please help ASAP."
 ```
-
-**Expect** it to pause and ask:
 
 ```
 Triage asks: Could you send the ID or link of one conversation where this happened?
 Your reply:
 ```
 
-Paste a trace ID (for example `Here is one: <trace-id>`). It resumes and diagnoses.
+Reply with an ID (`Here is one: <trace-id>`) and it carries on. With a made-up ID, it waits about 30 seconds, then escalates with "none: there was no trace, or it was missing or incomplete in LangSmith". It fails closed rather than guess.
 
-With a made-up trace ID, **expect** it to wait about 30 seconds, then escalate with *"none: there was no trace, or it was missing or incomplete in LangSmith"*. That's the fail-closed behaviour.
+Triage traces its own runs to the `trace-triage` project.
 
-Triage's own traces go to the LangSmith project **`trace-triage`**.
+## 7. Evaluations
 
-## 7. Run the evaluations (2–5 minutes each)
-
-The first run of each script builds its dataset in your workspace: it runs the agent once per scenario so that every ticket's trace exists (a few minutes, since the slow faults sleep). Later runs reuse the dataset.
+The first run of each script builds its dataset: it runs the agent once per scenario so that every ticket's trace exists, which takes a few minutes because of the slow faults. Later runs reuse the datasets.
 
 ```bash
 .venv/bin/python evaluate_agent.py v1 3
-```
-
-```bash
 .venv/bin/python evaluate_agent.py v2 3
 ```
 
-**Expect** a results link, then:
+Each prints a results link and the correct answers per fault:
 
 ```
 v1: correct answers by fault        v2: correct answers by fault
@@ -158,84 +127,55 @@ v1: correct answers by fault        v2: correct answers by fault
   slow   9/9                          slow   9/9
 ```
 
+Triage, on the development tickets and then the held-out ones:
+
 ```bash
 .venv/bin/python evaluate_triage.py "local run" 3
-```
-
-**Expect** one line per ticket, then a total around:
-
-```
-Correct: 30/30. Wrong answers that got past the checks: 0.
-```
-
-29 is possible: the "recovered run" ticket usually needs the second try, and a second decision that also fails is escalated. The number that should always be **0** is the second one.
-
-Then the held-out tickets, written before any version ran on them. The first run builds the dataset (about a minute: two tickets use a slow service):
-
-```bash
 .venv/bin/python evaluate_triage.py "local run" 3 --holdout
 ```
 
-**Expect** a total around `Correct: 22/24`, with 0 wrong answers past the checks. The "down AGAIN" ticket is the one that varies, for the same reason.
+Expect around `Correct: 30/30` and `Correct: 22/24`. In each set, one ticket (a run that retried and recovered) varies between runs. The number that should always be 0 is the second one, "wrong answers that got past the checks".
 
-Open a link: you're in the experiment view. Tick two experiments and click **Compare** to see them side by side.
-
-**Optional, from the terminal:** the LangSmith CLI compares two experiments metric by metric, with cost and latency, and lists the examples that got worse.
+To compare two experiments, open one of the links, tick both in the dataset's **Experiments** tab and click **Compare**. The LangSmith CLI does the same from the terminal; it reads `LANGSMITH_API_KEY` and `LANGSMITH_ENDPOINT` from your shell:
 
 ```bash
 uv tool install langchain-langsmith-cli
-```
-
-```bash
 langsmith experiments list --dataset triage-tickets --format pretty
-```
-
-```bash
 langsmith experiments compare <older-experiment> <newer-experiment> --format pretty
 ```
 
-The CLI reads `LANGSMITH_API_KEY` and `LANGSMITH_ENDPOINT`, so export them in your shell first (or run `langsmith auth login`). For triage v4 against v5, it reported `correct` 0.90 → 0.93, `passed_checks` 0.80 → 0.90, about $0.014 per 30 runs, and 0 of 10 examples worse. For v5 against v6, the SDK gave `correct` 0.93 → 1.00, `passed_checks` 0.90 → 1.00, `first_try_passed` 0.87, $0.0141 → $0.0160 per 30 runs, and only the recovered-run ticket changed. On the held-out tickets, v5 against v6: `correct` 0.75 → 0.875, $0.0117 → $0.0139 per 24 runs, 0 of 8 examples worse.
-
-## 8. Studio (5 minutes to set up)
+## 8. Studio
 
 ```bash
 .venv/bin/langgraph dev --studio-url https://eu.smith.langchain.com
 ```
 
-**Expect** three addresses. Open the **Studio UI** one in Chrome:
+(Leave out `--studio-url` on a US workspace.) Open the **Studio UI** link it prints. There are three graphs, `bookstore_v1`, `bookstore_v2` and `triage`, and `HANDBOOK.md`, section 6, walks through them. A quick check:
 
-```
-- API: http://127.0.0.1:2024
-- Studio UI: https://eu.smith.langchain.com/studio/?baseUrl=http://127.0.0.1:2024
-- API Docs: http://127.0.0.1:2024/docs
-```
+- `bookstore_v1`: send `Where is my order A100?`. `run_tools` gets the 503, and the answer says to try again later.
+- `triage`: give it a ticket without a trace ID. It stops at `ask_customer`; reply with a trace ID, and it finishes with an outcome and a `report`.
 
-In Studio you'll see three graphs: `bookstore_v1`, `bookstore_v2` and `triage`. Follow the walkthroughs in `HANDBOOK.md`, section 6. The essentials:
-
-- **`bookstore_v1`:** add the human message `Where is my order A100?` and **Submit**. Expect the 503 in `run_tools` and a "try again later" answer.
-- **`triage`:** set `ticket` to a ticket without a trace ID and **Submit**. Expect it to stop at `ask_customer` with the question. Reply with a trace ID and resume. Expect it to finish with an outcome, and `report` in the final state.
-
-If Studio says "Failed to load assistants" or "Failed to initialize Studio", the browser is blocking the site from reaching `localhost`. In Brave, turn Shields off **and** allow the site to "access other apps and services on this device" (**Apps on device** in the site settings), then reload. Otherwise use Chrome, or run `langgraph dev --tunnel`.
+If Studio can't connect ("Failed to load assistants" or "Failed to initialize Studio"), the browser is blocking the page from reaching `localhost`. In Brave I had to turn Shields off *and* allow the site to "access other apps and services on this device" (**Apps on device** in the site settings). Chrome, or `langgraph dev --tunnel`, also work.
 
 Stop the server with Ctrl+C.
 
-## 9. The UI evaluation (30–45 minutes, once)
+## 9. Evaluating from the UI
 
-The UI side of the evaluation. The steps are in `HANDBOOK.md`, section 5 ("Evaluating from the UI") and section 6, walkthrough 4:
+The details are in `HANDBOOK.md`, section 5 ("Evaluating from the UI") and section 6, walkthrough 4. In short:
 
-1. Add the `reply_grounded` LLM judge to the `triage-tickets` dataset in the LangSmith UI. It needs an OpenAI key under **Settings → Workspace secrets**.
-2. Re-run `evaluate_triage.py "UI judge added" 3`. A minute or two after it finishes, the judge's scores appear next to the code evaluators' in the experiment view.
-3. Start `langgraph dev`, then in Studio run the `triage` graph as an experiment on the `has_trace` split. The judge scores that experiment too.
+1. In the LangSmith UI, add the `reply_grounded` LLM judge to the `triage-tickets` dataset. It needs an OpenAI key under **Settings → Workspace secrets**.
+2. Run `evaluate_triage.py` again. The judge's scores appear in the experiment a minute or two after it finishes.
+3. In Studio, run the `triage` graph as an experiment on the `has_trace` split. The judge scores that one too.
 
-A code evaluator added in the UI would score correctness there as well; on this project's workspace its sandbox build failed with HTTP 403 (`FRICTION_LOG.md`, entry 7), so correctness is scored by the SDK experiments.
+I also tried a UI code evaluator for correctness, but its sandbox build failed with HTTP 403 on my workspace (`FRICTION_LOG.md`, entry 7), so correctness comes from the SDK experiments.
 
 ## If something goes wrong
 
 | Symptom | Fix |
 |---|---|
 | No traces appear | Check `LANGSMITH_ENDPOINT` and `LANGSMITH_TRACING=true` in `.env` |
-| `401` or `403` from LangSmith | Wrong key, or a key for another region |
+| `401` or `403` from LangSmith | Wrong key, or a key for the other region |
 | `401` from OpenAI | Check `OPENAI_API_KEY` |
-| Triage escalates with no evidence | Trace ID mistyped, in another project, or older than the retention period |
-| Studio can't connect | Allow the Studio site to "access other apps and services on this device" (**Apps on device** in the site settings) and reload; or use Chrome; or `langgraph dev --tunnel` |
-| A slow evaluation | Normal: the `slow` fault sleeps 4 seconds per call |
+| Triage escalates with no evidence | The trace ID is mistyped, in another project, or older than the retention period |
+| Studio can't connect | See the end of step 8 |
+| An evaluation is slow | Normal: the `slow` fault sleeps 4 seconds per call |

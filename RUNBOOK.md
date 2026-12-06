@@ -2,14 +2,14 @@
 
 Follow the steps in order. Each step says what to run, what you should see, and roughly how long it takes. For *why* things work the way they do, see `HANDBOOK.md`.
 
-Everything here was run in a cloud copy of this repo on 3–4 December 2026. Model answers vary a little from run to run, so expect the same *kind* of output, not identical words.
+Everything here was run in a cloud copy of this repo on 3–6 December 2026. Model answers vary a little from run to run, so expect the same *kind* of output, not identical words.
 
 ---
 
 ## 0. Before you start
 
 You need:
-- Python 3.11 or later (`python3 --version`)
+- Python 3.11 or later, tested with 3.13 (`python3 --version`)
 - An OpenAI API key
 - A LangSmith API key for your **EU** workspace
 - Chrome or another Chromium browser, for Studio
@@ -98,14 +98,14 @@ Open LangSmith → **Tracing** → project **`bookstore-agent`**. Open the newes
 
 **Expect** a tree: `call_model` → `ChatOpenAI` → `run_tools` → `lookup_order` (red, with the 503 error) → `call_model` → `ChatOpenAI`. In the v2 trace you'll see `run_tools` and `lookup_order` three times: two failures, then a success.
 
-**Copy the trace ID** of the v1 run from the URL (`.../r/<trace-id>`). You need it next.
+**Copy the link** of the v1 trace from the browser, or just its trace ID (in the URL, after `/trace/`). You need it next: triage accepts either.
 
 ## 6. Triage a ticket (under a minute each)
 
 With a trace ID:
 
 ```bash
-.venv/bin/python triage.py "Customers keep being told to try again later. Example: <trace-id>"
+.venv/bin/python triage.py "Customers keep being told to try again later. Example: <trace link or ID>"
 ```
 
 **Expect** (after about 10 seconds while it reads the trace):
@@ -138,7 +138,7 @@ Triage's own traces go to the LangSmith project **`trace-triage`**.
 
 ## 7. Run the evaluations (2–5 minutes each)
 
-The datasets already exist in your workspace, so these reuse them.
+The first run of each script builds its dataset in your workspace: it runs the agent once per scenario so that every ticket's trace exists (a few minutes, since the slow faults sleep). Later runs reuse the dataset.
 
 ```bash
 .venv/bin/python evaluate_agent.py v1 3
@@ -221,13 +221,13 @@ Stop the server with Ctrl+C.
 
 ## 9. The UI evaluation (30–45 minutes, once)
 
-The UI side of the evaluation. Follow `HANDBOOK.md`, section 5 ("Evaluating from the UI") and section 6, walkthrough 4:
+The UI side of the evaluation. The steps are in `HANDBOOK.md`, section 5 ("Evaluating from the UI") and section 6, walkthrough 4:
 
-1. Add the `reply_grounded` LLM judge to the `triage-tickets` dataset.
-2. Re-run `evaluate_triage.py "UI judge added" 3` and look at the judge's scores in the UI.
-3. Add the `correct_ui` code evaluator, then run a Studio experiment on the `has_trace` split.
-4. Take two screenshots: the judge's scores, and the Studio experiment's results.
-5. Note anything confusing in `FRICTION_LOG.md`.
+1. Add the `reply_grounded` LLM judge to the `triage-tickets` dataset in the LangSmith UI. It needs an OpenAI key under **Settings → Workspace secrets**.
+2. Re-run `evaluate_triage.py "UI judge added" 3`. A minute or two after it finishes, the judge's scores appear next to the code evaluators' in the experiment view.
+3. Start `langgraph dev`, then in Studio run the `triage` graph as an experiment on the `has_trace` split. The judge scores that experiment too.
+
+A code evaluator added in the UI would score correctness there as well; on this project's workspace its sandbox build failed with HTTP 403 (`FRICTION_LOG.md`, entry 7), so correctness is scored by the SDK experiments.
 
 ## If something goes wrong
 

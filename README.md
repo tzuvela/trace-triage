@@ -2,11 +2,11 @@
 
 A LangGraph support agent with reproducible faults, and a LangGraph workflow that triages support tickets about it from its LangSmith traces. Both are evaluated with LangSmith experiments.
 
-Tested with Python 3.13, `langgraph` 1.2.24, `langchain` 1.5.2, `langchain-openai` 1.8.5, `langsmith` 0.16.3, `langgraph-cli` 0.4.45 and `gpt-4.1-mini`.
+Tested with Python 3.13, `langgraph` 1.2.25, `langchain` 1.5.2, `langchain-openai` 1.8.5, `langsmith` 0.16.6, `langgraph-cli` 0.4.45 and `gpt-4.1-mini`.
 
 ## Stage 1: a bookstore agent, evaluated under tool failures
 
-`bookstore.py` is a small LangGraph agent (`call_model ⇄ run_tools`) with a fake order service that can be made slow, flaky or dead. `evaluate_agent.py` runs it over a LangSmith dataset of 14 questions crossed with faults.
+`bookstore.py` is a small LangGraph agent (`call_model ⇄ run_tools`) with a fake order service that can be made slow, flaky, dead or buggy. `evaluate_agent.py` runs it over a LangSmith dataset of 14 questions crossed with faults.
 
 Three repetitions of each version, 42 answers each, `gpt-4.1-mini`:
 
@@ -37,19 +37,19 @@ Python reads the trace from LangSmith and turns it into numbered evidence. The m
 | v4: evidence from one tool call; escalation packet written in Python | 27/30 | | 0 |
 | v5: checks for every outcome; every escalation written in Python; trace reads fail closed | 28/30 | 18/24 | 0 |
 | v6: a rejected decision goes back to the model once, with the checks' reasons | 30/30 | 21/24 | 0 |
-| v6 with the link fix (current), run again | 29/30 | 22/24 | 0 |
+| v6 with the link fix (current), run again | 29/30, then 30/30 | 22/24 | 0 |
 
 "Wrong answers that got past the checks" are wrong diagnoses or "no issue found" replies that passed `verify` and would reach the customer. An escalation goes to a person, so it never counts.
 
 **v5's miss.** Its misses were all one kind of ticket: the customer says users were told to "try again later", but the trace shows the agent retried and recovered, so the right answer is "no issue found". The model believed the ticket over the trace and proposed "no retry"; `verify` rejected it, because there is no single failed attempt to cite, and escalated with a packet written in Python. Safe, but not correct.
 
-**v6's second try.** The first time `verify` rejects a decision, it sends its reasons back to the model, which decides once more from the same evidence. The second decision faces the same checks; if it fails too, Python escalates as before. Because the change was designed after seeing that ticket fail, it was merged only after the held-out test, with the rule fixed in advance: at least as many right in total, no ticket worse, no wrong answers past the checks. v6 got 21/24 against v5's 18/24, with no ticket worse; the difference was a reworded version of the same trap. Across all runs, v6 got the recovered-run tickets right in 9 of 12 runs, v5 in 1 of 6. The second try costs 13–18% more tokens.
+**v6's second try.** The first time `verify` rejects a decision, it sends its reasons back to the model, which decides once more from the same evidence. The second decision faces the same checks; if it fails too, Python escalates as before. Because the change was designed after seeing that ticket fail, it was merged only after the held-out test, with the rule fixed in advance: at least as many right in total, no ticket worse, no wrong answers past the checks. v6 got 21/24 against v5's 18/24, with no ticket worse; the difference was a reworded version of the same trap. Across all runs, v6 got the recovered-run tickets right in 12 of 15 runs, v5 in 1 of 6. The second try costs 13–18% more tokens.
 
 **What the second try can't fix.** Told why its answer failed, the model sometimes switches cause instead. In 2 of v6's 3 escalations of those tickets, "no retry" was rejected and the second answer was "service down", rejected in turn because not every attempt had failed. The checks caught it because the new cause had no evidence. In a trace with evidence for two causes, a switch could pass; the two held-out tickets with a slow and flaky service didn't trigger it, because the first answer was right every time.
 
 **What the held-out tickets found.** A bug in both versions: a ticket pasting a LangSmith trace link gave `find_trace` the organisation ID, the first ID in the link, so triage found no evidence and escalated. It now takes the ID after `/trace/`, and that ticket no longer counts as unseen. The summary also counted escalations the model chose itself as "wrong answers past the checks" (3 for v5 and v6); it now counts only answers that reach the customer, which changes no development result. And one expected answer was wrong: the model had retried once by itself, so every attempt failed. It was corrected from the recorded trace before any triage run.
 
-`verify` checks the structure of every decision: real evidence IDs; for a diagnosis, a playbook cause with all its required facts from one tool call; for "no issue found", no problem in the trace and a cited answer or successful tool result. Every escalation is written by Python. It does not check every sentence of a reply; that is what an LLM judge in the LangSmith UI is for.
+`verify` checks the structure of every decision: real evidence IDs; for a diagnosis, a playbook cause with all its required facts from one tool call; for "no issue found", no problem in the trace and a cited answer or successful tool result. Every escalation is written by Python. It does not check every sentence of a reply. That is the job of `reply_grounded`, an LLM judge set up in the LangSmith UI: it scores every new experiment on `triage-tickets`, including one started from Studio (HANDBOOK, sections 5 and 6).
 
 **Known limitation:** attempts are grouped by tool name and argument preview, because a retry repeats the same request. Two genuinely separate requests with identical arguments would count as attempts of one.
 

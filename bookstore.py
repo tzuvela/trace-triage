@@ -3,7 +3,7 @@
     START -> call_model --(model asked for a tool)--> run_tools -> call_model
                         `--(model gave an answer)--> END
 
-The order service it depends on can be made to misbehave (slow, flaky, dead),
+The order service it depends on can be made to misbehave (slow, flaky, dead, buggy),
 so we can measure how the agent copes when its tools break.
 """
 

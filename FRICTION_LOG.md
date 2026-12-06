@@ -22,7 +22,7 @@ Written as I go. Each entry: what I was doing, what happened, what I expected, a
 
 The same happened later with a trace's link. `get_run_url()` is deprecated in favour of `client.runs.get_url()`, which on the sync `Client` returns a coroutine. Called without `await`, it returns nothing useful, and the only sign is a `RuntimeWarning: coroutine ... was never awaited`. The awaited result is an object; the link is its `.url`.
 
-**Why it matters:** every script that reads traces needs rewriting as async. `asyncio.run()` fails where an event loop is already running (notebooks, the Studio dev server).
+**Why it matters:** every script that reads traces needs rewriting as async. `asyncio.run()` fails where an event loop is already running, such as a notebook or an `async def` node. (This project's nodes are plain functions, which the dev server runs outside its event loop, so `asyncio.run()` works there.)
 
 **Suggestion:** a sync wrapper on `Client` would remove most of the migration pain.
 
@@ -82,8 +82,10 @@ Both the page and the README:
 
 **What happened:**
 - **The judge's feedback key defaults to `correctness`.** The editor view shows the key as a label and lets you edit only its description; renaming it meant switching to **Advanced** and editing the JSON schema, where the key is a property name used in two places (`properties` and `required`). A judge about something else entirely would have reported under `correctness`.
-- **Creating the judge failed with `Error Invalid evaluator type: "prompt"`.** Opening an evaluator saved earlier from the same form, making the same changes and saving worked. The message names an internal type, not what was wrong.
+- **Creating the judge failed with `Error Invalid evaluator type: "prompt"`** after its feedback schema had been edited in Advanced. A judge created earlier without that edit had saved, and adding the same JSON to it and saving worked (seen once). The message names an internal type, not what was wrong.
 - **The code evaluator failed to build: `code eval prep box create: http 403`.** New code evaluators are "advanced" (beta) by default, so even a six-line function with no packages, no network and no secrets builds a sandbox first. The build was refused, with no hint why and no way to choose the older evaluator that runs without one.
+
+**Workarounds:** rename the key in the JSON schema; create the judge first, then edit its schema; score correctness from the SDK instead of a UI code evaluator.
 
 **Expected:** a key named after the evaluator (or a prompt to name it) and editable in the editor view; errors that say what to change; and for a code evaluator that needs nothing the sandbox offers, either no sandbox or a fallback to the basic runtime.
 

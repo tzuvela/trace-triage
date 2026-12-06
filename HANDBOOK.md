@@ -134,6 +134,7 @@ The whole state is the message list. `add_messages` is a **reducer**: when a nod
 | `flaky` | Fails twice with `503 Service Unavailable`, then answers |
 | `dead` | Always fails with 503 |
 | `bug` | Crashes with a `TypeError`, a coding mistake |
+| `slow+flaky` | Both at once: every call sleeps 4 seconds, and the first two fail (used by the held-out tickets) |
 
 ### v1 against v2: the fix the evaluation found
 
@@ -286,7 +287,7 @@ Three things to remember:
 .venv/bin/python triage.py "Our assistant is broken, please help ASAP."   # it will ask for a trace
 ```
 
-To get a trace ID, run the agent and copy the ID from the trace's URL in LangSmith (`.../r/<id>`), or from Studio (section 6). Triage reads traces from the project in `PATIENT_PROJECT` (`bookstore-agent`) and writes its own traces to `trace-triage`.
+To get a trace ID, run the agent and copy the trace's link from LangSmith (triage takes the ID after `/trace/`), or the ID alone, or get it from Studio (section 6). Triage reads traces from the project in `PATIENT_PROJECT` (`bookstore-agent`) and writes its own traces to `trace-triage`.
 
 ---
 
@@ -360,11 +361,11 @@ Each run prints a link. In LangSmith: **Datasets & Experiments** → the dataset
 | Triage v6 | 3 repetitions | 30/30; 0 wrong answers got past the checks |
 | Triage v5, held-out | 3 repetitions | 18/24; 0 wrong answers got past the checks |
 | Triage v6, held-out | 3 repetitions | 21/24; 0 wrong answers got past the checks |
-| Triage v6 with the link fix (current) | 3 repetitions each | 29/30 development, 22/24 held-out; 0 wrong answers got past the checks |
+| Triage v6 with the link fix (current) | 3 repetitions each | 29/30 and 30/30 development (two runs), 22/24 held-out; 0 wrong answers got past the checks |
 
 All with `gpt-4.1-mini`. "Wrong answers that got past the checks" are wrong diagnoses or "no issue found" replies that passed `verify`; an escalation goes to a person, so it never counts. (Until the held-out run, the summary also counted escalations the model chose itself. No development result changes.)
 
-In v5 the two development misses were the same ticket, the recovered run, and both were escalated: the right answer was "no issue found". v6 sends `verify`'s objections back to the model once. On the development set: `correct` 0.93 → 1.00, `passed_checks` 0.90 → 1.00, but `first_try_passed` 0.87: the model's first decision is no better, the second try made the difference. Because v6 was designed after seeing that ticket fail, it was merged only after the held-out test, with the rule fixed in advance: at least as many right in total, no ticket worse, no wrong answers past the checks. v5 18/24, v6 21/24, 0 of 8 tickets worse; the difference was a reworded recovered-run ticket. Across all runs, v6 got the recovered-run tickets right in 9 of 12 runs, v5 in 1 of 6. Cost: 13–18% more tokens.
+In v5 the two development misses were the same ticket, the recovered run, and both were escalated: the right answer was "no issue found". v6 sends `verify`'s objections back to the model once. On the development set: `correct` 0.93 → 1.00, `passed_checks` 0.90 → 1.00, but `first_try_passed` 0.87: the model's first decision is no better, the second try made the difference. Because v6 was designed after seeing that ticket fail, it was merged only after the held-out test, with the rule fixed in advance: at least as many right in total, no ticket worse, no wrong answers past the checks. v5 18/24, v6 21/24, 0 of 8 tickets worse; the difference was a reworded recovered-run ticket. Across all runs, v6 got the recovered-run tickets right in 12 of 15 runs, v5 in 1 of 6. Cost: 13–18% more tokens.
 
 The second try has a known failure: told why its answer failed, the model sometimes switches cause instead of fixing its evidence. In 2 of v6's 3 escalations of recovered-run tickets, "no retry" was rejected and the second answer was "service down", rejected in turn. The checks caught it because the new cause had no evidence; a trace with evidence for two causes could let a switch through.
 
@@ -411,7 +412,7 @@ Experiments can also be set up and scored from the LangSmith UI, not only from t
 
 The judge needs a model key stored in LangSmith itself (**Settings → Workspace secrets → + Secret → OpenAI**); it can't read your `.env`.
 
-The second UI route is Studio's **Run experiment** (section 6, walkthrough 4). Note anything confusing in the friction log as you go.
+The second UI route is Studio's **Run experiment** (section 6, walkthrough 4). What was confusing in this setup is friction log entry 7.
 
 ---
 
@@ -429,7 +430,7 @@ Studio is LangSmith's UI for LangGraph graphs. It draws the graph, runs it, show
 | `bookstore_v2` | The agent with the retry fix. Fault defaults to `flaky`. |
 | `triage` | Trace Triage |
 
-`studio.py` builds the agent fresh for every run, so each run gets a new order service. To use a different fault, set `{"fault": "dead"}` (or `slow`, `bug`, `none`) in the assistant's configuration in Studio.
+`studio.py` builds the agent fresh for every run, so each run gets a new order service. To use a different fault, set `{"fault": "dead"}` (or `slow`, `bug`, `slow+flaky`, `none`) in the assistant's configuration in Studio.
 
 ### Start the server
 
@@ -563,6 +564,12 @@ The evidence reader works on any LangGraph trace. The playbook would grow from r
 
 **Where does LangSmith Engine stop and this start?**
 Engine works from production traces and makes recommendations, each with a diagnosis and a proposed fix. Triage starts earlier, from what a customer wrote, and knows when to ask instead of guessing. They'd complement each other: a triage result could point to an Engine recommendation.
+
+**Why only one second try?**
+It bounds the cost and the wait, and a decision that fails the checks twice usually means no playbook cause fits the evidence, which is a person's call. More tries would also give the model more chances to switch to whichever cause happens to pass (section 5).
+
+**How do you know v6 isn't tuned to the 10 tickets?**
+Partly by design, partly not. The 8 held-out tickets and the merge rule were committed before any version ran on them, and v6 beat v5 there with no ticket worse. But they are still synthetic tickets about one agent I built, so the evidence is "it generalises to reworded tickets of the same kinds", not "it works on real tickets".
 
 **Doesn't `langsmith investigate` already do this?**
 Partly, and it's worth running alongside. On the `bookstore-agent` project, `langsmith investigate` compared error rate and latency with a baseline and grouped the failed runs by error: the 503 timeouts and the `TypeError` crash, with sample traces. It works across a project, from errors. Triage works on one customer's ticket, from behaviour, and that changes the answer in three of our cases:

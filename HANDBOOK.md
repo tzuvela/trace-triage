@@ -404,7 +404,7 @@ Experiments can also be set up and scored from the LangSmith UI, not only from t
    unsupported claims, then answer true if all claims are supported, false otherwise.
    ```
 
-4. Map the variables: click each one in the prompt and choose its source from the dropdown. `ticket` → the **input** `ticket`; `evidence` → the **output** `evidence`; `reply` → the **output** `reply`. The panel shows a sample run to help; pick one from an experiment run after the `evidence` output was added, or `evidence` won't be in the list.
+4. Map the variables: click each one in the prompt and choose its source from the dropdown. `ticket` → the **input** `ticket`; `evidence` → the **output** `evidence`; `reply` → the **output** `report` (the message that goes out; the same key in SDK and Studio experiments, so one judge scores both). The panel shows a sample run to help; pick one from an experiment run after the `evidence` output was added, or `evidence` won't be in the list.
 5. Under **Feedback Configuration**, rename the key from the default `correctness` to `reply_grounded` and choose **Boolean**. The default name would sit next to the SDK's `correct` and confuse anyone reading the experiment.
 6. Save. From now on, the judge scores every new experiment on this dataset automatically.
 7. Run `evaluate_triage.py "UI judge added" 3`, then compare the new experiment with the previous one in the UI. The judge's scores arrive a minute or two after the run finishes.
@@ -482,7 +482,9 @@ With the **`triage`** graph open, click **Run experiment** at the top right, cho
 
 Why the split: the seven tickets in `has_trace` include a trace ID. The other three need a question, and nobody answers it during an experiment, so they would stop at the pause. The extra `customer_reply` input is ignored by the graph (tested against the dev server).
 
-A Studio experiment records the graph's final state as the run's outputs: `outcome`, `cause`, `report`, `evidence`. So to score correctness in the UI, add a code evaluator to the dataset (**+ Evaluator** → under **Create from scratch**, **Code Evaluator** → Python), along these lines:
+A Studio experiment records the graph's final state as the run's outputs: `outcome`, `cause`, `report`, `evidence`. The SDK target uses the same names for `report` and `evidence`, so the `reply_grounded` judge scores Studio experiments too (Studio's `evidence` is a list rather than numbered lines; the judge reads either).
+
+To score correctness in the UI as well, a code evaluator can be added to the dataset (**+ Evaluator** → under **Create from scratch**, **Code Evaluator** → Python). New code evaluators created in the UI are "advanced" (beta): saving one builds a sandbox, and on this project's workspace that build failed with `code eval prep box create: http 403` (FRICTION_LOG.md). The function, for a workspace where it builds:
 
 ```python
 def perform_eval(run, example):

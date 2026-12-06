@@ -154,8 +154,9 @@ def run_triage(inputs: dict) -> dict:
         "asked": asked,
         "verification": result["verification"],
         "second_try": bool(result.get("objections")),
-        "reply": result["report"],
-        # So an LLM judge set up in the LangSmith UI can check the reply against the evidence.
+        # Named as in the graph's state, so an evaluator set up in the LangSmith UI
+        # reads the same keys from these runs and from a Studio experiment.
+        "report": result["report"],
         "evidence": "\n".join(f"{e['id']} [{e['kind']}] {e['text']}" for e in result.get("evidence") or []),
     }
 

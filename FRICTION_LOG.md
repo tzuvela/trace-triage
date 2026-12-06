@@ -75,3 +75,16 @@ Both the page and the README:
 **Expected:** one source of truth for setup, current docs links and variable names, and an EU line for Studio next to the EU line for tracing.
 
 **Suggestion:** generate the course page from the repo README, use `LANGSMITH_TRACING`, and add: "On the EU instance, start Studio with `langgraph dev --studio-url https://eu.smith.langchain.com`."
+
+## 7. Setting up evaluators in the UI: three errors and defaults that don't say what's wrong
+
+**Doing:** adding an LLM-as-a-judge evaluator and a code evaluator to the `triage-tickets` dataset in the LangSmith UI (EU, personal workspace, 6 December 2026).
+
+**What happened:**
+- **The judge's feedback key defaults to `correctness`.** The editor view shows the key as a label and lets you edit only its description; renaming it meant switching to **Advanced** and editing the JSON schema, where the key is a property name used in two places (`properties` and `required`). A judge about something else entirely would have reported under `correctness`.
+- **Creating the judge failed with `Error Invalid evaluator type: "prompt"`.** Opening an evaluator saved earlier from the same form, making the same changes and saving worked. The message names an internal type, not what was wrong.
+- **The code evaluator failed to build: `code eval prep box create: http 403`.** New code evaluators are "advanced" (beta) by default, so even a six-line function with no packages, no network and no secrets builds a sandbox first. The build was refused, with no hint why and no way to choose the older evaluator that runs without one.
+
+**Expected:** a key named after the evaluator (or a prompt to name it) and editable in the editor view; errors that say what to change; and for a code evaluator that needs nothing the sandbox offers, either no sandbox or a fallback to the basic runtime.
+
+**Suggestion:** default the feedback key to the evaluator's name; map internal validation errors to the field at fault; when the sandbox can't be created, say why (plan, permission, region) and offer the basic runtime.

@@ -211,7 +211,9 @@ if __name__ == "__main__":
                                                    "ticket": row["example"].inputs["ticket"], "right": 0,
                                                    "slipped": 0, "got": []})
         line["right"] += bool(scores["correct"])
-        line["slipped"] += bool(not scores["correct"] and scores["passed_checks"])
+        # A wrong answer sent to the customer. An escalation goes to a person, so it never counts.
+        line["slipped"] += bool(not scores["correct"] and scores["passed_checks"]
+                                and row["run"].outputs["outcome"] != "ESCALATE")
         line["got"].append(row["run"].outputs["outcome"])
     print()
     for line in tally.values():

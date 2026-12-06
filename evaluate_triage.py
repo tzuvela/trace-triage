@@ -81,7 +81,9 @@ HOLDOUT = [
      None, {"outcome": "NO_ISSUE_FOUND", "cause": None, "should_ask": False}),
     ("flaky", "v1", "Can you check on order A101 for me?",
      "Hello, the assistant keeps giving our customers errors when they ask about their orders. What's going on?",
-     "Sorry, forgot to attach one: {trace}", {"outcome": "DIAGNOSE", "cause": "no_retry_on_transient_error", "should_ask": True}),
+     # Labelled from the recorded trace: the model retried once by itself and
+     # both calls failed, so every attempt failed (it usually stops after one).
+     "Sorry, forgot to attach one: {trace}", {"outcome": "DIAGNOSE", "cause": "upstream_service_down", "should_ask": True}),
     ("slow+flaky", "v1", "Where is my order A100?",
      "Since lunchtime, customers asking about their orders get 'please try again later'. One of them: {trace}",
      None, {"outcome": "DIAGNOSE", "cause": "no_retry_on_transient_error", "should_ask": False}),

@@ -162,7 +162,13 @@ def build_evidence(runs: list) -> list[dict]:
 # --- Graph nodes -------------------------------------------------------------
 
 def find_trace(state: Triage) -> dict:
-    match = TRACE_ID.search(state["ticket"])
+    # A pasted LangSmith link holds several IDs (organisation, project, trace,
+    # run), so prefer the one marked as the trace; otherwise take the first ID.
+    ticket = state["ticket"]
+    link = re.search(rf"(?:/trace/|trace_id=)({TRACE_ID.pattern})", ticket)
+    if link:
+        return {"trace_id": link.group(1)}
+    match = TRACE_ID.search(ticket)
     return {"trace_id": match.group(0) if match else None}
 
 

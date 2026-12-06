@@ -7,7 +7,7 @@ Run with:  .venv/bin/python -m pytest -q
 from types import SimpleNamespace
 
 import triage
-from triage import Decision, after_decide, after_verify, build_evidence, build_triage, check_decision, verify
+from triage import Decision, after_decide, after_verify, build_evidence, build_triage, check_decision, find_trace, verify
 
 TRACE = "00000000-0000-4000-8000-000000000001"
 SERVICE_DOWN = "ServiceUnavailable('503 Service Unavailable: order service timed out')"
@@ -191,3 +191,13 @@ def test_the_graph_retries_once_and_the_model_sees_why(monkeypatch):
     assert result["outcome"] == "NO_ISSUE_FOUND"
     assert "never retries" not in result["report"]
     assert len(prompts) == 2 and "failed these checks" in prompts[1]
+
+
+def test_a_pasted_langsmith_link_gives_the_trace_id_not_the_organisation_id():
+    org, project, trace = (f"{n}{n * 7}-{n * 4}-{n * 4}-{n * 4}-{n * 12}" for n in "abc")
+    new_style = f"Slow reply: https://eu.smith.langchain.com/o/{org}/projects/p/{project}/trace/{trace}/run/{trace}"
+    old_style = f"Slow reply: https://eu.smith.langchain.com/o/{org}/projects/p/{project}/r/{trace}?trace_id={trace}"
+    assert find_trace({"ticket": new_style})["trace_id"] == trace
+    assert find_trace({"ticket": old_style})["trace_id"] == trace
+    assert find_trace({"ticket": f"Example: {trace}"})["trace_id"] == trace
+    assert find_trace({"ticket": "No example, sorry."})["trace_id"] is None

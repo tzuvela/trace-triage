@@ -27,20 +27,27 @@ Repeating the runs also exposed a bug in the evaluator, not the agent: it looked
 
 Python reads the trace from LangSmith and turns it into numbered evidence. The model picks the outcome. A deterministic `verify` step rejects any diagnosis whose citations don't establish every fact the playbook requires for that cause. A rejected decision goes back to the model once, with the reasons; if the second decision fails too, it is escalated.
 
-`evaluate_triage.py` runs 10 tickets about real traces of the agent. The first three versions were single runs during development; later versions were run three times each:
+`evaluate_triage.py` runs two sets of tickets about real traces of the agent. The **development** set (10 tickets) is what every change was made against. The **held-out** set (8 tickets, `--holdout`) was written and committed before any triage version ran on it, to check that a change helps on tickets it wasn't designed for. v1–v3 were single runs while building; later versions were run three times.
 
-| Version | Correct | Wrong answers that got past the checks |
-|---|---|---|
-| v1: evidence kinds only | 8/10 | 2 (a crash diagnosed as "no retry") |
-| v2: temporary errors measured separately | 9/10 | 1 (a recovered run diagnosed as "no retry") |
-| v3: retries classified; a diagnosis must cite every required kind | 9/10 | 0 |
-| v4: evidence from one tool call; escalation packet written in Python; 3 repetitions | 27/30 | 0 |
-| v5: checks for every outcome; every escalation written in Python; trace reads fail closed; 3 repetitions | 28/30 | 0 |
-| v6 (current): a rejected decision goes back to the model once, with the checks' reasons; 3 repetitions | 30/30 | 0 |
+| Version | Development | Held-out | Wrong answers that got past the checks |
+|---|---|---|---|
+| v1: evidence kinds only | 8/10 | | 2 (a crash diagnosed as "no retry") |
+| v2: temporary errors measured separately | 9/10 | | 1 (a recovered run diagnosed as "no retry") |
+| v3: retries classified; a diagnosis must cite every required kind | 9/10 | | 0 |
+| v4: evidence from one tool call; escalation packet written in Python | 27/30 | | 0 |
+| v5: checks for every outcome; every escalation written in Python; trace reads fail closed | 28/30 | 18/24 | 0 |
+| v6: a rejected decision goes back to the model once, with the checks' reasons | 30/30 | 21/24 | 0 |
+| v6 with the link fix (current), run again | 29/30 | 22/24 | 0 |
 
-How to read v5's 28/30: 28 decisions were right; the other 2 were **safe escalations, not correct answers**. Both are the same ticket: the customer says users were told to "try again later", but the trace shows the agent retried and recovered, so the right answer is "no issue found". The model sometimes believes the ticket over the trace and proposes "no retry"; `verify` rejects it, because there is no single failed attempt to cite, and escalated it with a packet written in Python. The system favours safety over coverage: a wrong diagnosis never reaches the customer.
+"Wrong answers that got past the checks" are wrong diagnoses or "no issue found" replies that passed `verify` and would reach the customer. An escalation goes to a person, so it never counts.
 
-How v6 reaches 30/30: `verify` now sends its objections back to the model once. On that ticket the first decision was "no retry" in all 3 repetitions, and the second was "no issue found". The model's first decision is no better (it passed the checks 0.87 of the time, against 0.90 in v5); the second try is what changed. Every answer that goes out still passes the same checks, so the second try can't let a wrong diagnosis through, and a second failure is escalated as before. It cost 13% more tokens and no extra time. In the LangSmith compare view, only that ticket changed and none got worse. This is 10 tickets, and the change was made after seeing which one failed: it shows the second try works here, not that it generalises.
+**v5's miss.** Its misses were all one kind of ticket: the customer says users were told to "try again later", but the trace shows the agent retried and recovered, so the right answer is "no issue found". The model believed the ticket over the trace and proposed "no retry"; `verify` rejected it, because there is no single failed attempt to cite, and escalated with a packet written in Python. Safe, but not correct.
+
+**v6's second try.** The first time `verify` rejects a decision, it sends its reasons back to the model, which decides once more from the same evidence. The second decision faces the same checks; if it fails too, Python escalates as before. Because the change was designed after seeing that ticket fail, it was merged only after the held-out test, with the rule fixed in advance: at least as many right in total, no ticket worse, no wrong answers past the checks. v6 got 21/24 against v5's 18/24, with no ticket worse; the difference was a reworded version of the same trap. Across all runs, v6 got the recovered-run tickets right in 9 of 12 runs, v5 in 1 of 6. The second try costs 13–18% more tokens.
+
+**What the second try can't fix.** Told why its answer failed, the model sometimes switches cause instead. In 2 of v6's 3 escalations of those tickets, "no retry" was rejected and the second answer was "service down", rejected in turn because not every attempt had failed. The checks caught it because the new cause had no evidence. In a trace with evidence for two causes, a switch could pass; the two held-out tickets with a slow and flaky service didn't trigger it, because the first answer was right every time.
+
+**What the held-out tickets found.** A bug in both versions: a ticket pasting a LangSmith trace link gave `find_trace` the organisation ID, the first ID in the link, so triage found no evidence and escalated. It now takes the ID after `/trace/`, and that ticket no longer counts as unseen. The summary also counted escalations the model chose itself as "wrong answers past the checks" (3 for v5 and v6); it now counts only answers that reach the customer, which changes no development result. And one expected answer was wrong: the model had retried once by itself, so every attempt failed. It was corrected from the recorded trace before any triage run.
 
 `verify` checks the structure of every decision: real evidence IDs; for a diagnosis, a playbook cause with all its required facts from one tool call; for "no issue found", no problem in the trace and a cited answer or successful tool result. Every escalation is written by Python. It does not check every sentence of a reply; that is what an LLM judge in the LangSmith UI is for.
 
@@ -48,7 +55,7 @@ How v6 reaches 30/30: `verify` now sends its objections back to the model once. 
 
 **Related LangSmith tools:** LangSmith Engine makes recommendations from a project's production traces, and the CLI's `langsmith investigate` groups a project's failed runs by error. Triage starts from one customer's ticket and judges behaviour, not just errors: a run that retried and recovered still shows 503 errors, but triage concludes the customer's conversation was fine. See HANDBOOK.md, section 9.
 
-The deterministic parts are covered by 17 tests, including one that runs the whole graph with LangSmith and the model replaced by scripted fakes: `.venv/bin/python -m pytest -q`.
+The deterministic parts are covered by 18 tests, including one that runs the whole graph with LangSmith and the model replaced by scripted fakes: `.venv/bin/python -m pytest -q`.
 
 Try it:
 

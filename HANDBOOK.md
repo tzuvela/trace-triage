@@ -47,7 +47,7 @@ The design principle in one line: **Python measures, the model interprets, Pytho
 | `evaluate_agent.py` | ~80 | Builds the `bookstore-under-faults` dataset and runs a Stage 1 experiment |
 | `triage.py` | ~325 | Stage 2: the triage graph, the evidence reader and the checks |
 | `playbook.py` | ~40 | The causes triage may diagnose, and the evidence each one needs |
-| `evaluate_triage.py` | ~170 | Builds the `triage-tickets` dataset from real traces and runs a Stage 2 experiment |
+| `evaluate_triage.py` | ~220 | Builds the two triage datasets (development and held-out) from real traces and runs a Stage 2 experiment |
 | `studio.py`, `langgraph.json` | ~25 | What `langgraph dev` serves to LangSmith Studio |
 | `FRICTION_LOG.md` | | What was confusing, with suggestions for the LangChain team |
 | `RUNBOOK.md` | | Every command to run, in order, with the output to expect |
@@ -197,7 +197,7 @@ No field has a reducer, so each node's return value replaces that field.
 
 ### The nodes
 
-**`find_trace`** looks for a trace ID in the ticket with a regular expression. There's no model call here: don't use an LLM for what a regex does.
+**`find_trace`** looks for a trace ID in the ticket with a regular expression. There's no model call here: don't use an LLM for what a regex does. A pasted LangSmith link holds several IDs (organisation, project, trace, run), so the ID after `/trace/` or `trace_id=` wins; otherwise it takes the first ID. The held-out tickets found that: before, a link gave it the organisation ID.
 
 **`collect_evidence`** reads the trace from LangSmith and turns it into numbered facts. It uses `client.traces.list_runs()`, the new query API, which is async, hence the `asyncio.run`. A fresh trace can come back incomplete (friction log, entry 3), and nothing in the response says so. So it reads until the root run is present, every run has finished, and two reads in a row return the same runs. That makes a complete trace very likely, not certain: trace reads are *eventually consistent*. If the trace never settles (about 30 seconds), it **fails closed**: no evidence is collected, and `verify` won't accept a diagnosis or "no issue" without evidence, so the ticket is escalated. `build_evidence` then produces facts like these:
 
@@ -330,6 +330,16 @@ The first run creates the dataset; later runs reuse it.
 .venv/bin/python evaluate_triage.py "what changed in this version" 3   # note, then repetitions
 ```
 
+### Stage 2: `triage-tickets-holdout`
+
+Every change to triage was made while looking at the 10 development tickets, so a change can fit them without being better. The 8 held-out tickets were written and committed before any triage version ran on them (git history shows the order), and are used only to test a change before it's merged. Same faults, plus a service that is slow and flaky at once (`fault="slow+flaky"`), a pasted LangSmith link instead of a bare trace ID, and noisier wording: a customer blaming the wrong thing, a rambling ticket, two complaints in one. Each trace was checked against its expected answer before any triage run; one label was corrected that way (see the comment in `HOLDOUT`).
+
+```bash
+.venv/bin/python evaluate_triage.py "what changed in this version" 3 --holdout
+```
+
+Once a held-out ticket has led to a fix, it no longer counts as unseen. The link ticket is one now.
+
 The target (`run_triage`) handles the pause: if the graph returns `__interrupt__`, it resumes with the scripted customer reply stored in the example.
 
 ### Reading the results
@@ -347,17 +357,22 @@ Each run prints a link. In LangSmith: **Datasets & Experiments** → the dataset
 | Triage v3 | 1 | 9/10; 0 wrong answers got past the checks |
 | Triage v4 | 3 repetitions | 27/30; 0 wrong answers got past the checks |
 | Triage v5 | 3 repetitions | 28/30; 0 wrong answers got past the checks |
-| Triage v6 (current) | 3 repetitions | 30/30; 0 wrong answers got past the checks |
+| Triage v6 | 3 repetitions | 30/30; 0 wrong answers got past the checks |
+| Triage v5, held-out | 3 repetitions | 18/24; 0 wrong answers got past the checks |
+| Triage v6, held-out | 3 repetitions | 21/24; 0 wrong answers got past the checks |
+| Triage v6 with the link fix (current) | 3 repetitions each | 29/30 development, 22/24 held-out; 0 wrong answers got past the checks |
 
-All with `gpt-4.1-mini`. In v5 the two misses were the same ticket, the recovered run, and both were escalated. They counted as wrong: the right answer was "no issue found". v6 sends `verify`'s objections back to the model once: on that ticket the first decision was "no retry" in all 3 repetitions, and the second was "no issue found".
+All with `gpt-4.1-mini`. "Wrong answers that got past the checks" are wrong diagnoses or "no issue found" replies that passed `verify`; an escalation goes to a person, so it never counts. (Until the held-out run, the summary also counted escalations the model chose itself. No development result changes.)
 
-Compared side by side with v5 in LangSmith: `correct` 0.93 → 1.00, `passed_checks` 0.90 → 1.00, but `first_try_passed` 0.87. The model's first decision is no better; the second try made the difference. It cost about 13% more tokens ($0.0141 → $0.0160 for 30 runs) and no extra time. Only the recovered-run ticket changed; none got worse. With 10 tickets, and the change made after seeing which one failed, this shows the second try works here, not that it generalises.
+In v5 the two development misses were the same ticket, the recovered run, and both were escalated: the right answer was "no issue found". v6 sends `verify`'s objections back to the model once. On the development set: `correct` 0.93 → 1.00, `passed_checks` 0.90 → 1.00, but `first_try_passed` 0.87: the model's first decision is no better, the second try made the difference. Because v6 was designed after seeing that ticket fail, it was merged only after the held-out test, with the rule fixed in advance: at least as many right in total, no ticket worse, no wrong answers past the checks. v5 18/24, v6 21/24, 0 of 8 tickets worse; the difference was a reworded recovered-run ticket. Across all runs, v6 got the recovered-run tickets right in 9 of 12 runs, v5 in 1 of 6. Cost: 13–18% more tokens.
+
+The second try has a known failure: told why its answer failed, the model sometimes switches cause instead of fixing its evidence. In 2 of v6's 3 escalations of recovered-run tickets, "no retry" was rejected and the second answer was "service down", rejected in turn. The checks caught it because the new cause had no evidence; a trace with evidence for two causes could let a switch through.
 
 **Evaluators need checking too.** Repeating Stage 1 exposed a false negative: `correct` looked for the word "processing", and a correct answer saying "being processed" failed. It now matches "process". The four stored examples were updated, and LangSmith keeps the earlier dataset version.
 
 ### Tests
 
-The deterministic parts (`build_evidence`, `check_decision`, `verify` and the routing after it) have 17 tests in `tests/test_triage.py`. They use faked runs, so they need no network or model. One runs the whole graph with LangSmith and the model replaced by scripted fakes: the first decision is rejected, and the test checks that the second prompt contains the reasons:
+The deterministic parts (`build_evidence`, `check_decision`, `verify` and the routing after it) have 18 tests in `tests/test_triage.py`. They use faked runs, so they need no network or model. One runs the whole graph with LangSmith and the model replaced by scripted fakes: the first decision is rejected, and the test checks that the second prompt contains the reasons:
 
 ```bash
 .venv/bin/python -m pytest -q
@@ -365,7 +380,7 @@ The deterministic parts (`build_evidence`, `check_decision`, `verify` and the ro
 
 ### Rebuilding the triage dataset
 
-`triage-tickets` points at real traces in `bookstore-agent`, and LangSmith deletes traces after their retention period. On LangSmith Cloud that's 14 days for base traces and 180 days for extended ones (extended is the default tier). If the evidence comes back empty, build a **new** dataset: change `DATASET` at the top of `evaluate_triage.py` (for example to `triage-tickets-2`) and run it again. It re-runs the agent for each scenario, checks every trace is readable, then writes the new dataset.
+`triage-tickets` points at real traces in `bookstore-agent`, and LangSmith deletes traces after their retention period. On LangSmith Cloud that's 14 days for base traces and 180 days for extended ones (extended is the default tier). If the evidence comes back empty, build a **new** dataset: change `DATASET` (or `HOLDOUT_DATASET`) at the top of `evaluate_triage.py` (for example to `triage-tickets-2`) and run it again. It re-runs the agent for each scenario, checks every trace is readable, then writes the new dataset.
 
 **Don't delete the old dataset:** deleting a dataset deletes its experiments too. Experiments on the new dataset won't be comparable with the old ones.
 

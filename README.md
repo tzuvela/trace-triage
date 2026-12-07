@@ -4,6 +4,14 @@ A LangGraph support agent with reproducible faults, and a LangGraph workflow tha
 
 Tested with Python 3.13, `langgraph` 1.2.25, `langchain` 1.5.2, `langchain-openai` 1.8.5, `langsmith` 0.16.6, `langgraph-cli` 0.4.45 and `gpt-4.1-mini`.
 
+## Results in LangSmith
+
+The three datasets are shared publicly, with every experiment, run and score; no account needed. Experiment names are generated, so this is which is which:
+
+- [Stage 1, `bookstore-under-faults`](https://eu.smith.langchain.com/public/e5e3fbf8-dc8f-458a-a1b7-5ee51873b4cd/d): the table below is `bookstore-v1-55f10688` against `bookstore-v2-d25d3f18`.
+- [Development tickets, `triage-tickets`](https://eu.smith.langchain.com/public/d470432b-1572-4ca4-90b4-6ca9a6ff00bd/d): v5 is `triage-2594cb59`, v6 `triage-37b352b9`, the current version `triage-49ff5f86`. The judge's first version scored `triage-065b58a4`, its second `triage-6c3daf54`; `triage-3c9b2534` and `triage-5c0e6b0a` are set-up runs from while the judge was being configured (the second is the empty-reply trap in the friction log, entry 7).
+- [Held-out tickets, `triage-tickets-holdout`](https://eu.smith.langchain.com/public/1e8c7e43-8080-406c-abb0-c03ddf014c6d/d): v5 is `triage-holdout-99e5e1dd`, v6 `triage-holdout-672ad9a0`, the current version `triage-holdout-dce14b1b`.
+
 ## Stage 1: a bookstore agent, evaluated under tool failures
 
 `bookstore.py` is a small LangGraph agent (`call_model ⇄ run_tools`) with a fake order service that can be made slow, flaky, dead or buggy. `evaluate_agent.py` runs it over a LangSmith dataset of 14 questions crossed with faults.
@@ -47,7 +55,7 @@ Python reads the trace from LangSmith and turns it into numbered evidence. The m
 
 **What the held-out tickets found.** A pasted LangSmith link gave `find_trace` the organisation ID; it now takes the ID after `/trace/`. The summary counted escalations the model chose itself as wrong answers; it now counts only answers that reach the customer. And one expected answer was wrong; it was corrected from the recorded trace before any run.
 
-**What `verify` checks, and the judge.** `verify` checks the structure of a decision: real evidence IDs; for a diagnosis, a playbook cause with all its required facts from one tool call; for "no issue found", no problem in the trace and a cited answer or tool result. It doesn't check every sentence of the reply. `reply_grounded`, an LLM judge set up in the LangSmith UI (`RUNBOOK.md`, step 9), does: it found 26 of 30 replies grounded, and of its 4 rejections, 2 were right and 2 too strict. Its first version found 0 of 30, because it counted diagnoses and escalations as unsupported facts: the judge needed fixing, not the replies. Experiments started from Studio got 7/7 and 6/7 right; there the judge first misread the raw state's per-step run IDs as other conversations, until one sentence in its prompt explained them.
+**What `verify` checks, and the judge.** `verify` checks the structure of a decision: real evidence IDs; for a diagnosis, a playbook cause with all its required facts from one tool call; for "no issue found", no problem in the trace and a cited answer or tool result. It doesn't check every sentence of the reply. `reply_grounded`, an LLM judge set up in the LangSmith UI (`RUNBOOK.md`, step 9), does: it found 26 of 30 replies grounded, and of its 4 rejections, 2 were right and 2 too strict. Its first version found 0 of 30, because it counted diagnoses and escalations as unsupported facts: the judge needed fixing, not the replies. Experiments started from Studio got 7/7 and 6/7 outcomes right, checked by hand, since LangSmith shows only the judge's scores for them. There the judge first misread the raw state's per-step run IDs as other conversations (2/7 grounded), until one sentence in its prompt explained them (6/7).
 
 **Known limitation:** attempts are grouped by tool name and argument preview, because a retry repeats the same request. Two genuinely separate requests with identical arguments would count as attempts of one.
 

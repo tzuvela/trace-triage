@@ -29,7 +29,7 @@ import playbook
 
 load_dotenv()
 
-PATIENT_PROJECT = "bookstore-agent"  # the LangSmith project the customer's agent traces to
+AGENT_PROJECT = "bookstore-agent"  # the LangSmith project the customer's agent traces to
 MODEL = os.getenv("TRIAGE_MODEL", "openai:gpt-4.1-mini")
 TRACE_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 FIRST_QUESTION = "Could you send the ID or link of one conversation where this happened?"
@@ -82,7 +82,7 @@ async def fetch_runs(trace_id: str) -> list:
     a complete trace very likely, not certain.
     """
     client = Client()
-    project = await client.aread_project(project_name=PATIENT_PROJECT)
+    project = await client.aread_project(project_name=AGENT_PROJECT)
     previous = None
     for _ in range(15):
         response = await client.traces.list_runs(

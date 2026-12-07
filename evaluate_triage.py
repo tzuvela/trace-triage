@@ -16,7 +16,7 @@ from langgraph.types import Command
 from langsmith import Client, evaluate
 
 from bookstore import ask
-from triage import MODEL, PATIENT_PROJECT, build_triage, fetch_runs
+from triage import MODEL, AGENT_PROJECT, build_triage, fetch_runs
 
 DATASET = "triage-tickets"
 HOLDOUT_DATASET = "triage-tickets-holdout"
@@ -95,7 +95,7 @@ HOLDOUT = [
 
 def trace_link(client: Client, trace: str) -> str:
     """The trace's page in LangSmith, as a customer would copy it from the browser."""
-    project = client.read_project(project_name=PATIENT_PROJECT)
+    project = client.read_project(project_name=AGENT_PROJECT)
     # Async even on the sync Client, like the other runs methods (FRICTION_LOG.md, entry 2).
     return asyncio.run(client.runs.get_url(trace, project_id=str(project.id), trace_id=trace)).url
 

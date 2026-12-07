@@ -43,7 +43,7 @@ Python reads the trace from LangSmith and turns it into numbered evidence. The m
 
 **v5's miss.** All on one kind of ticket: the customer says users were told to "try again later", but the trace shows the agent retried and recovered, so the right answer is "no issue found". The model believed the ticket over the trace and proposed "no retry"; `verify` found no single failed attempt to cite, and escalated. Safe, but not correct.
 
-**v6: one second try.** The first time `verify` rejects a decision, the model gets the reasons and decides once more; the same checks apply, and a second failure is escalated. I designed it after seeing that ticket fail, so I merged it only after the held-out test, with the rule fixed in advance (at least as many right, no ticket worse, no wrong answers past the checks): 21/24 against v5's 18/24, no ticket worse. Over all runs, v6 got the recovered-run tickets right 21 times out of 26 and v5 once out of 6, for 13–18% more tokens. Its failure mode: in 4 of its 5 escalations, the second answer switched to "service down", which the checks rejected because that cause had no evidence. A trace with evidence for two causes could let such a switch through.
+**v6: one second try.** The first time `verify` rejects a decision, the model gets the reasons and decides once more; the same checks apply, and a second failure is escalated. I designed it after seeing that ticket fail, so I merged it only after the held-out test, with the rule fixed in advance (at least as many right, no ticket worse, no wrong answers past the checks): 21/24 against v5's 18/24, no ticket worse. The whole difference is one ticket, right 3 times out of 3 instead of 0, so the sample is small. Over all runs, v6 got the recovered-run tickets right 21 times out of 26 and v5 once out of 6, for 13–18% more tokens. Its failure mode: in 4 of its 5 escalations, the second answer switched to "service down", which the checks rejected because that cause had no evidence. A trace with evidence for two causes could let such a switch through.
 
 **What the held-out tickets found.** A pasted LangSmith link gave `find_trace` the organisation ID; it now takes the ID after `/trace/`. The summary counted escalations the model chose itself as wrong answers; it now counts only answers that reach the customer. And one expected answer was wrong; it was corrected from the recorded trace before any run.
 
@@ -65,18 +65,13 @@ The deterministic parts are covered by 19 tests, including one that runs the who
 - **The playbook is data.** `playbook.py` lists each cause and the evidence it needs; adding a cause doesn't touch the prompt.
 - **Checkpointer.** The scripts use `InMemorySaver`; under `langgraph dev` the server brings its own, which is why `studio.py` compiles triage without one.
 
-Try it:
-
-```bash
-.venv/bin/python triage.py "Customers keep being told to try again later. Can you help?"
-```
-
 ## Run it
 
 ```bash
-python -m venv .venv && .venv/bin/pip install -r requirements.txt
+python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 cp .env.example .env   # add your keys
 .venv/bin/python bookstore.py flaky v1
+.venv/bin/python triage.py "Customers keep being told to try again later. Can you help?"   # no trace ID, so it asks for one
 .venv/bin/python evaluate_agent.py v2
 .venv/bin/python evaluate_triage.py "what changed"
 ```
